@@ -37,3 +37,4 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level)
     # aiogram event logs can include message payloads; keep them at WARNING.
     logging.getLogger("aiogram").setLevel(logging.WARNING)
+    logging.getLogger("alembic").setLevel(logging.WARNING)

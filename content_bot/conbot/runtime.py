@@ -22,6 +22,27 @@ from conbot.logging_setup import configure_logging
 LOGGER = logging.getLogger("conbot")
 
 
+def schema_is_current(database_url: str) -> bool:
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine, text
+
+    root = Path(__file__).resolve().parent.parent
+    script = ScriptDirectory.from_config(Config(str(root / "alembic.ini"),
+                                                attributes={"script_location": str(root / "alembic")}))
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            current = {row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version"))}
+    except Exception:
+        current = set()
+    finally:
+        engine.dispose()
+    return current == set(script.get_heads())
+
+
 def _secure_dirs(app: AppContext) -> None:
     media = app.settings.media_path
     media.mkdir(parents=True, exist_ok=True)
@@ -36,6 +57,9 @@ async def run() -> int:
         print(f"configuration error: {exc}")
         return 2
     configure_logging(settings.log_level)
+    if not schema_is_current(settings.database_url):
+        LOGGER.error("database schema is not at the latest migration; run: alembic upgrade head")
+        return 2
     app = AppContext.build(settings)
     _secure_dirs(app)
     redis = Redis.from_url(settings.redis_url)

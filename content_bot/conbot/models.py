@@ -243,3 +243,68 @@ class ReviewMessage(Base):
     preview_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     card_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+# ---- Handoff to the Sender Service (Phase 06) ----
+H_PENDING = "pending"        # durable intent; not yet accepted by Sender
+H_ACCEPTED = "accepted"      # Sender durably accepted the job (sender_job_id set)
+H_CANCELLED = "cancelled"    # cancelled (before or after handoff); unsent portions stopped
+H_EXPIRED = "expired"        # scheduled time passed before Sender accepted; author chooses again
+H_FAILED = "failed"          # permanently rejected by Sender (validation/conflict); admins alerted
+
+
+class Handoff(Base):
+    """Outbox row: immutable approved payload + frozen targets handed to Sender with a stable key."""
+
+    __tablename__ = "handoffs"
+    __table_args__ = (Index("ix_handoffs_state_next", "state", "next_attempt_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    content_id: Mapped[int] = mapped_column(ForeignKey("contents.id"), index=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("content_revisions.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(80), unique=True)
+    payload_json: Mapped[str] = mapped_column(Text)
+    targets_json: Mapped[str] = mapped_column(Text)
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    state: Mapped[str] = mapped_column(String(16), default=H_PENDING)
+    sender_job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sender_state: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    finalized: Mapped[bool] = mapped_column(default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cancel_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    revoked_pending_json: Mapped[str] = mapped_column(Text, default="[]")  # chat ids awaiting subset cancel
+    accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class HandoffAsset(Base):
+    __tablename__ = "handoff_assets"
+
+    handoff_id: Mapped[int] = mapped_column(ForeignKey("handoffs.id", ondelete="CASCADE"), primary_key=True)
+    item_key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    sender_asset_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeliveryRecord(Base):
+    """Per-destination delivery outcome mirrored from Sender (separate from content records)."""
+
+    __tablename__ = "delivery_records"
+    __table_args__ = (Index("ix_delivery_handoff_chat", "handoff_id", "chat_id", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    handoff_id: Mapped[int] = mapped_column(ForeignKey("handoffs.id", ondelete="CASCADE"))
+    destination_id: Mapped[int] = mapped_column(ForeignKey("destinations.id"))
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(24), default="pending")
+    message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -43,6 +43,14 @@ class AppContext:
         from conbot.services.content import ContentService
 
         app.services["content"] = ContentService(db, app.services["admins"], app.services["packs"])
+        from conbot.services.handoff import HandoffWorker
+        from conbot.services.jobs import JobsQuery
+
+        app.services["handoff"] = HandoffWorker(db, sender, settings.media_path, content_service=app.services["content"],
+                                                poll_seconds=settings.outbox_poll_seconds,
+                                                reconcile_seconds=settings.reconcile_poll_seconds)
+        app.services["jobs"] = JobsQuery(db, app.services["content"])
+        app.services["worker_factories"] = [_handoff_loop]
         return app
 
     @property
@@ -62,9 +70,26 @@ class AppContext:
         return self.services["builder"]
 
     @property
+    def handoff(self):
+        return self.services["handoff"]
+
+    @property
+    def jobs(self):
+        return self.services["jobs"]
+
+    @property
     def content(self):
         return self.services["content"]
 
     @property
     def ui_pack(self):
         return self.services["ui_pack"]
+
+
+async def _handoff_loop(app: "AppContext", bot, stop) -> None:
+    from conbot.integration import deliver_notices
+
+    async def notices(worker) -> None:
+        await deliver_notices(app, bot, worker)
+
+    await app.handoff.run(stop, on_notices=notices)

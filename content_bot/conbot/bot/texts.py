@@ -228,3 +228,27 @@ ERRORS.update({
     "stale": "این مورد قبلاً رسیدگی شده یا دیگر معتبر نیست.",
     "preview_failed": "نمایش پیش‌نمایش ممکن نشد؛ محتوا بدون تغییر ارسال نمی‌شود.",
 })
+
+# ---- Phase 06: jobs / delivery ----
+BTN_CURRENT_JOBS = "کارهای جاری"
+BTN_HISTORY = "تاریخچه ارسال"
+BTN_SHOW_CONTENT = "نمایش محتوا"
+BTN_SILENT_CANCEL = "لغو بی‌صدا"
+JOBS_CURRENT_TITLE = "<b>کارهای جاری</b>"
+JOBS_HISTORY_TITLE = "<b>تاریخچه ارسال</b> (فقط خواندنی)"
+JOB_DETAIL = ("<b>محتوای #{id}</b>\nنویسنده: {author}\nنسخه: {rev}\nحالت: {mode}\nوضعیت: {status}\nزمان: {when}")
+JOB_HANDOFF = "\n\n<b>ارسال</b> — وضعیت: {state}{sender}"
+JOB_TARGET = "\n• {label}: {state}{ids}{err}"
+CANCEL_CONFIRM = ("بخش‌های ارسال‌نشده لغو می‌شوند. پیام‌های منتشرشده حذف نمی‌شوند و به نویسنده اطلاعی داده "
+                  "نمی‌شود. ادامه می‌دهید؟")
+CANCEL_DONE = "لغو ثبت شد."
+ADMIN_STATUS = {"draft": "پیش‌نویس", "pending_review": "در انتظار بررسی", "revision_required": "نیازمند اصلاح",
+                "awaiting_new_time": "نیازمند زمان جدید", "approved": "تأییدشده", "cancelled": "لغوشده",
+                "abandoned": "رهاشده"}
+HANDOFF_STATES = {"pending": "در صف تحویل", "accepted": "تحویل سرویس ارسال", "cancelled": "لغوشده",
+                  "expired": "منقضی (نیازمند زمان جدید)", "failed": "ناموفق"}
+TARGET_STATES = {"pending": "در انتظار", "queued": "در صف", "scheduled": "زمان‌بندی‌شده", "sending": "در حال ارسال",
+                 "retry_wait": "در انتظار تلاش مجدد", "sent": "ارسال شد", "failed": "ناموفق", "cancelled": "لغوشده",
+                 "delivery_unknown": "نامشخص (بدون ارسال مجدد)", "in_progress": "در جریان", "partial": "ارسال جزئی",
+                 "mixed": "نتیجه ترکیبی"}
+HANDOFF_FAILED_ALERT = "⚠️ تحویل محتوای #{id} به سرویس ارسال ناموفق بود."
