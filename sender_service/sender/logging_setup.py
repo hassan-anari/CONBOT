@@ -37,3 +37,4 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level)
     # Telethon logs can include peer data; keep them at WARNING.
     logging.getLogger("telethon").setLevel(logging.WARNING)
+    logging.getLogger("alembic").setLevel(logging.WARNING)
