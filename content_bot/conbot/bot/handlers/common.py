@@ -58,6 +58,14 @@ async def collect_status(app) -> list[tuple[str, str]]:
             rows.append(("Redis", texts.STATUS_OK))
         except Exception:
             rows.append(("Redis", texts.STATUS_FAIL))
+    if app.sender is not None:
+        try:
+            status = await app.sender.account_status()
+            rows.append(("سرویس ارسال", texts.STATUS_OK))
+            rows.append(("حساب ارسال‌کننده", texts.STATUS_OK if status.get("ready") else texts.STATUS_FAIL))
+            rows.append(("پریمیوم", texts.STATUS_OK if status.get("premium_ready") else texts.STATUS_FAIL))
+        except Exception:
+            rows.append(("سرویس ارسال", texts.STATUS_FAIL))
     for provider in app.services.get("status_providers", []):
         rows.extend(await provider(app))
     return rows

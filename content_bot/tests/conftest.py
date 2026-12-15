@@ -45,9 +45,11 @@ def settings(env):
 
 @pytest.fixture
 def app(settings):
+    from tests.fakes import FakeSender
+
     db = Database(settings.database_url)
     db.create_all_for_tests()
-    context = AppContext.build(settings, db=db)
+    context = AppContext.build(settings, db=db, sender=FakeSender())
     yield context
     db.dispose()
 

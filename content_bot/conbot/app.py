@@ -22,5 +22,23 @@ class AppContext:
 
     @classmethod
     def build(cls, settings: Settings, db: Database | None = None, sender: Any = None) -> "AppContext":
+        from conbot.sender_client import SenderClient
+        from conbot.services.admins import AdminService
+        from conbot.services.destinations import DestinationService
+
         db = db or Database(settings.database_url)
-        return cls(settings=settings, db=db, resolver=ActorResolver(settings, db), sender=sender)
+        if sender is None:
+            sender = SenderClient(settings.sender_api_url, settings.sender_api_key,
+                                  timeout=settings.sender_timeout_seconds)
+        app = cls(settings=settings, db=db, resolver=ActorResolver(settings, db), sender=sender)
+        app.services["admins"] = AdminService(db, settings.main_admin_ids)
+        app.services["destinations"] = DestinationService(db)
+        return app
+
+    @property
+    def admins(self):
+        return self.services["admins"]
+
+    @property
+    def destinations(self):
+        return self.services["destinations"]
