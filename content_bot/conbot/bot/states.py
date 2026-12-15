@@ -26,3 +26,17 @@ class BuildFlow(StatesGroup):
 class UiPackFlow(StatesGroup):
     waiting_link = State()
     preview = State()
+
+
+class Compose(StatesGroup):
+    waiting_content = State()
+    choosing_pack = State()
+    previewing = State()
+    choosing_time = State()
+    waiting_date = State()
+    waiting_time = State()
+    confirming = State()
+
+
+class ReviewFlow(StatesGroup):
+    waiting_reason = State()

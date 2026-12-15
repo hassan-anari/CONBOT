@@ -167,3 +167,79 @@ class UiPackCache(Base):
     short_name: Mapped[str] = mapped_column(String(64), primary_key=True)
     mapping_json: Mapped[str] = mapped_column(Text, default="{}")
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+# ---- Content workflow (Phase 05) ----
+C_DRAFT = "draft"
+C_PENDING_REVIEW = "pending_review"
+C_REVISION_REQUIRED = "revision_required"
+C_AWAITING_NEW_TIME = "awaiting_new_time"
+C_APPROVED = "approved"          # approved/bypassed; immutable payload + targets ready for handoff
+C_CANCELLED = "cancelled"        # silently cancelled by a Main Admin (never disclosed to the author)
+C_ABANDONED = "abandoned"        # abandoned by the author before submission
+
+R_DRAFT = "draft"
+R_SUBMITTED = "submitted"
+R_APPROVED = "approved"
+R_REJECTED = "rejected"
+R_SUPERSEDED = "superseded"
+
+
+class Content(Base):
+    __tablename__ = "contents"
+    __table_args__ = (Index("ix_contents_author_status", "author_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("content_admins.id"))
+    author_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    mode: Mapped[str] = mapped_column(String(24))  # frozen at draft creation
+    status: Mapped[str] = mapped_column(String(24), default=C_DRAFT)
+    author_visible_status: Mapped[str | None] = mapped_column(String(24), nullable=True)  # status shown after silent cancel
+    current_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_override_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # after late approval
+    due_override_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cancelled_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ContentRevision(Base):
+    __tablename__ = "content_revisions"
+    __table_args__ = (Index("ix_revisions_content_number", "content_id", "number", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    content_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default=R_DRAFT)
+    original_payload_json: Mapped[str] = mapped_column(Text)
+    final_payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pack_id: Mapped[int | None] = mapped_column(ForeignKey("emoji_packs.id"), nullable=True)
+    conversion: Mapped[str | None] = mapped_column(String(16), nullable=True)  # none | pack
+    schedule_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # immediate | scheduled
+    requested_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    target_snapshot_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_chat_id: Mapped[int] = mapped_column(BigInteger)
+    source_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    preview_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    preview_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    decided_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ReviewMessage(Base):
+    """Where each Main Admin received the review card for a revision (tracking + stale-card edits)."""
+
+    __tablename__ = "review_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("content_revisions.id", ondelete="CASCADE"), index=True)
+    admin_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    preview_message_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    card_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

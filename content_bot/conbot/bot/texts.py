@@ -151,3 +151,80 @@ ERRORS.update({
     "build_locked": "این ساخت دیگر قابل ویرایش نیست.",
     "ui_pack_no_icons": "هیچ آیکون معنایی در این پک یافت نشد.",
 })
+
+# ---- Phase 05: content workflow ----
+BTN_NEW_CONTENT = "محتوای جدید"
+BTN_MY_PENDING = "در انتظار بررسی"
+BTN_MY_REVISION = "نیازمند اصلاح"
+BTN_MY_ACCEPTED = "محتوای پذیرفته‌شده"
+BTN_NO_CONVERSION = "بدون تبدیل"
+BTN_EDIT_CONTENT = "ویرایش محتوا"
+BTN_CHANGE_PACK = "تغییر پک"
+BTN_ABANDON = "رها کردن"
+BTN_SEND_NOW = "ارسال فوری"
+BTN_SCHEDULE = "زمان‌بندی"
+BTN_SUBMIT = "ثبت نهایی"
+BTN_REVISE = "اصلاح محتوا"
+BTN_APPROVE = "تأیید"
+BTN_REJECT = "رد"
+BTN_REVIEW_QUEUE = "صف بررسی"
+BTN_NEW_TIME = "زمان جدید"
+
+COMPOSE_ASK = ("محتوای خود را بفرستید (متن، عکس، ویدیو، سند، صدا، ویس، گیف، استیکر، ویدیو مسیج یا آلبوم).\n"
+               "قالب‌بندی و ایموجی‌ها دقیقاً حفظ می‌شوند.")
+COMPOSE_RECEIVED = "محتوا دریافت شد."
+PACK_CHOOSE = "<b>انتخاب پک ایموجی</b>\nبرای تبدیل ایموجی‌ها به ایموجی پریمیوم یک پک را انتخاب کنید:\n\n{lines}"
+PACK_CHOOSE_NONE = "<b>انتخاب پک ایموجی</b>\nپک فعالی موجود نیست؛ می‌توانید بدون تبدیل ادامه دهید."
+PREVIEW_TITLE = "☝️ پیش‌نمایش دقیق انتشار ({conversion})."
+CONVERSION_NONE = "بدون تبدیل"
+CONVERSION_PACK = "پک: {label}"
+TIME_CHOOSE = "زمان انتشار را انتخاب کنید."
+ASK_DATE = "تاریخ شمسی را بفرستید (مثال: {example})."
+ASK_TIME = "ساعت به وقت تهران را بفرستید (مثال: ۱۴:۳۰)."
+SCHEDULE_SUMMARY = "زمان انتخاب‌شده: {when} (وقت تهران)\nثبت نهایی شود؟"
+IMMEDIATE_SUMMARY = "انتشار فوری. ثبت نهایی شود؟"
+SUBMITTED_REVIEW = "محتوای شما برای بررسی ثبت شد."
+SUBMITTED_ACCEPTED = "محتوای شما پذیرفته شد."
+NO_TARGET_AUTHOR = "در حال حاضر امکان ثبت این محتوا وجود ندارد. لطفاً بعداً دوباره تلاش کنید."
+NO_TARGET_ADMIN = "⚠️ مدیر محتوا «{name}» محتوایی ثبت کرد اما هیچ مقصد فعال تخصیص‌یافته‌ای ندارد."
+ABANDONED = "پیش‌نویس رها شد."
+REVIEW_CARD = ("<b>بازبینی محتوا #{id}</b> — نسخه {rev}\nنویسنده: {author} {uid}\nزمان درخواستی: {when}\n"
+               "حالت: نیاز به بررسی")
+REVIEW_HANDLED = "\n\n✔️ رسیدگی شد."
+ASK_REASON = "دلیل رد را بنویسید (الزامی)."
+REJECTED_DONE = "رد شد و برای اصلاح به نویسنده بازگشت."
+APPROVED_DONE = "تأیید شد."
+APPROVED_LATE_ADMIN = "تأیید شد؛ زمان درخواستی گذشته بود و از نویسنده زمان جدید خواسته شد."
+AUTHOR_REJECTED = "<b>محتوای #{id} نیاز به اصلاح دارد.</b>\nتوضیح بازبین:\n{reason}"
+AUTHOR_ACCEPTED = "محتوای #{id} پذیرفته شد."
+AUTHOR_NEW_TIME = "زمان انتخاب‌شده برای محتوای #{id} گذشته است. لطفاً ارسال فوری یا زمان جدید را انتخاب کنید."
+WHEN_IMMEDIATE = "فوری"
+LIST_TITLES = {"p": "در انتظار بررسی", "r": "نیازمند اصلاح", "a": "محتوای پذیرفته‌شده"}
+AUTHOR_STATUS = {"pending_review": "در انتظار بررسی", "revision_required": "نیازمند اصلاح",
+                 "awaiting_new_time": "نیازمند زمان جدید", "approved": "پذیرفته‌شده", "draft": "پیش‌نویس"}
+CONTENT_ITEM = "#{id} — نسخه {rev} — {status}"
+CONTENT_DETAIL = "<b>محتوای #{id}</b>\nنسخه: {rev}\nوضعیت: {status}\nزمان: {when}"
+REVIEW_QUEUE_TITLE = "<b>صف بررسی</b>"
+
+ERRORS.update({
+    "unsupported_type": "این نوع پیام قابل بازتولید دقیق نیست و پذیرفته نمی‌شود.",
+    "unsupported_layout": "نمایش کپشن بالای رسانه پشتیبانی نمی‌شود.",
+    "unsupported_entity": "این پیام شامل قالب‌بندی غیرقابل بازتولید (مثل منشن کاربر بدون نام کاربری) است.",
+    "unsupported_album": "ترکیب این آلبوم پشتیبانی نمی‌شود.",
+    "multiple_messages": "لطفاً فقط یک پیام یا یک آلبوم بفرستید.",
+    "media_too_large": "حجم فایل بیش از حد مجاز دریافت ربات (۲۰ مگابایت) است.",
+    "media_download_failed": "دریافت فایل ناموفق بود. دوباره بفرستید.",
+    "empty_content": "محتوایی دریافت نشد.",
+    "pack_unavailable": "این پک دیگر در دسترس نیست.",
+    "invalid_format": "قالب تاریخ نادرست است. مثال: ۱۴۰۵/۱۰/۰۱",
+    "invalid_year": "سال نامعتبر است.",
+    "invalid_month": "ماه نامعتبر است.",
+    "invalid_day": "روز در این ماه وجود ندارد.",
+    "invalid_time_format": "قالب ساعت نادرست است. مثال: ۰۹:۰۵",
+    "invalid_time": "ساعت نامعتبر است.",
+    "nonexistent_local_time": "این ساعت در وقت تهران وجود ندارد.",
+    "past_time": "زمان انتخاب‌شده گذشته یا خیلی نزدیک است. زمان دیگری انتخاب کنید.",
+    "reason_required": "نوشتن دلیل رد الزامی است.",
+    "stale": "این مورد قبلاً رسیدگی شده یا دیگر معتبر نیست.",
+    "preview_failed": "نمایش پیش‌نمایش ممکن نشد؛ محتوا بدون تغییر ارسال نمی‌شود.",
+})

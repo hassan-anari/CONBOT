@@ -40,6 +40,9 @@ class AppContext:
         app.services["packs"] = PackService(db)
         app.services["builder"] = BuilderService(db, app.services["packs"], settings.premium_pack_owner_id)
         app.services["ui_pack"] = UiPackService(db, app.theme, settings.default_ui_pack_link)
+        from conbot.services.content import ContentService
+
+        app.services["content"] = ContentService(db, app.services["admins"], app.services["packs"])
         return app
 
     @property
@@ -57,6 +60,10 @@ class AppContext:
     @property
     def builder(self):
         return self.services["builder"]
+
+    @property
+    def content(self):
+        return self.services["content"]
 
     @property
     def ui_pack(self):
