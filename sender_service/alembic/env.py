@@ -4,9 +4,9 @@ import os
 from logging.config import fileConfig
 from pathlib import Path
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from sender import models  # noqa: F401  (register tables)
 from sender.db import Base, ensure_sqlite_parent
 from sender.envfile import load_env_file

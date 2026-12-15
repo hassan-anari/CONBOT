@@ -1,0 +1,2863 @@
+{
+ "components": {
+  "schemas": {
+   "Body_upload_asset_v1_assets_post": {
+    "properties": {
+     "file": {
+      "contentMediaType": "application/octet-stream",
+      "format": "binary",
+      "title": "File",
+      "type": "string"
+     },
+     "file_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Name"
+     },
+     "mime_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mime Type"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     }
+    },
+    "required": [
+     "file"
+    ],
+    "title": "Body_upload_asset_v1_assets_post",
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "description": "\nGeneric, multi-client Telegram publication API (v1). Polling only; no webhooks.\n\n* **Auth**: `Authorization: Bearer <api key>`; each key identifies one client. Resources of other\n  clients are reported as `404 not_found`.\n* **Errors**: `{\"error\": {\"code\": str, \"message\": str, \"retry_after\"?: int, \"details\"?: object}}`.\n  Codes: `unauthorized` 401, `invalid_json` 400, `idempotency_key_required` 400, `not_found` 404,\n  `idempotency_conflict` 409, `payload_too_large`/`quota_exceeded` 413, `validation_error`,\n  `unsupported_message_type`, `unsupported_entity`, `invalid_album`, `asset_not_found`,\n  `checksum_mismatch`, `chat_not_found`, `private_chat_not_allowed` 422, `quota_exceeded`/`flood_wait`\n  429, `account_not_ready` 503, `internal_error` 500.\n* **States** (per target): queued, scheduled, sending, retry_wait, sent, failed, cancelled,\n  delivery_unknown. Aggregate adds `in_progress`, `partial` (some sent) and `mixed`.\n* **Delivery semantics**: at-most-once per message *attempt*; no exactly-once claim. Confirmed no-send\n  failures are retried with bounded backoff; FloodWait is honored account-wide; ambiguous sends become\n  `delivery_unknown` and are never resent automatically. Custom emoji are never stripped.\n* **Limits**: configurable per deployment (asset size, per-client storage quota, active jobs, targets\n  per job, 10 messages per job, 2..10 items per album, text 4096 / caption 2048 UTF-16 units, caption\n  >1024 requires Premium).\n",
+  "title": "CONBOT Sender Service API",
+  "version": "1.0.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/health": {
+   "get": {
+    "operationId": "health_health_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Health Health Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Non-sensitive liveness/readiness",
+    "tags": [
+     "system"
+    ]
+   }
+  },
+  "/v1/account/status": {
+   "get": {
+    "operationId": "account_status_v1_account_status_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Refresh",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "properties": {
+          "account_matches": {
+           "type": "boolean"
+          },
+          "authorized": {
+           "type": "boolean"
+          },
+          "checked_at": {
+           "type": "string"
+          },
+          "connected": {
+           "type": "boolean"
+          },
+          "error": {
+           "type": "string"
+          },
+          "flood_wait_until": {
+           "type": "string"
+          },
+          "premium": {
+           "type": "boolean"
+          },
+          "premium_ready": {
+           "type": "boolean"
+          },
+          "ready": {
+           "type": "boolean"
+          }
+         },
+         "title": "Response Account Status V1 Account Status Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Connection and Premium readiness of the Sender account",
+    "tags": [
+     "account"
+    ]
+   }
+  },
+  "/v1/assets": {
+   "post": {
+    "operationId": "upload_asset_v1_assets_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_asset_v1_assets_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Upload Asset V1 Assets Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Upload media bytes (multipart) into the durable spool",
+    "tags": [
+     "assets"
+    ]
+   }
+  },
+  "/v1/destinations/inspect": {
+   "post": {
+    "operationId": "inspect_destination_v1_destinations_inspect_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "chat": {
+          "description": "chat id or @username",
+          "oneOf": [
+           {
+            "type": "integer"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         }
+        },
+        "required": [
+         "chat"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Inspect Destination V1 Destinations Inspect Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Canonical chat id, title/type and Sender admin/post rights",
+    "tags": [
+     "destinations"
+    ]
+   }
+  },
+  "/v1/jobs": {
+   "get": {
+    "operationId": "list_jobs_v1_jobs_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "title": "Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "per_page",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Per Page",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response List Jobs V1 Jobs Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Paginated client-owned jobs",
+    "tags": [
+     "jobs"
+    ]
+   },
+   "post": {
+    "operationId": "create_job_v1_jobs_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "example": {
+        "correlation_id": "content-12-rev-3",
+        "due_at": "2026-12-20T08:30:00Z",
+        "payload": {
+         "messages": [
+          {
+           "entities": [
+            {
+             "custom_emoji_id": "5368324170671202286",
+             "length": 2,
+             "offset": 5,
+             "type": "custom_emoji"
+            }
+           ],
+           "text": "سلام 👋",
+           "type": "text"
+          }
+         ]
+        },
+        "targets": [
+         -1001234567890
+        ]
+       },
+       "schema": {
+        "properties": {
+         "correlation_id": {
+          "maxLength": 128,
+          "type": "string"
+         },
+         "due_at": {
+          "description": "UTC; omitted = immediate",
+          "format": "date-time",
+          "type": "string"
+         },
+         "payload": {
+          "properties": {
+           "messages": {
+            "items": {
+             "oneOf": [
+              {
+               "properties": {
+                "entities": {
+                 "items": {
+                  "description": "Telegram entity; offset/length in UTF-16 code units.",
+                  "properties": {
+                   "custom_emoji_id": {
+                    "type": "string"
+                   },
+                   "language": {
+                    "type": "string"
+                   },
+                   "length": {
+                    "type": "integer"
+                   },
+                   "offset": {
+                    "type": "integer"
+                   },
+                   "type": {
+                    "enum": [
+                     "bold",
+                     "italic",
+                     "underline",
+                     "strikethrough",
+                     "spoiler",
+                     "code",
+                     "pre",
+                     "text_link",
+                     "custom_emoji",
+                     "blockquote",
+                     "expandable_blockquote",
+                     "url",
+                     "email",
+                     "mention",
+                     "hashtag",
+                     "cashtag",
+                     "bot_command",
+                     "phone_number",
+                     "bank_card"
+                    ],
+                    "type": "string"
+                   },
+                   "url": {
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "type",
+                   "offset",
+                   "length"
+                  ],
+                  "type": "object"
+                 },
+                 "type": "array"
+                },
+                "link_preview": {
+                 "type": "boolean"
+                },
+                "text": {
+                 "type": "string"
+                },
+                "type": {
+                 "const": "text"
+                }
+               },
+               "required": [
+                "type",
+                "text"
+               ],
+               "type": "object"
+              },
+              {
+               "properties": {
+                "asset_id": {
+                 "type": "string"
+                },
+                "attributes": {
+                 "description": "duration,width,height,supports_streaming,title,performer,file_name,mime_type,length,has_spoiler,emoji",
+                 "type": "object"
+                },
+                "caption": {
+                 "type": "string"
+                },
+                "entities": {
+                 "items": {
+                  "description": "Telegram entity; offset/length in UTF-16 code units.",
+                  "properties": {
+                   "custom_emoji_id": {
+                    "type": "string"
+                   },
+                   "language": {
+                    "type": "string"
+                   },
+                   "length": {
+                    "type": "integer"
+                   },
+                   "offset": {
+                    "type": "integer"
+                   },
+                   "type": {
+                    "enum": [
+                     "bold",
+                     "italic",
+                     "underline",
+                     "strikethrough",
+                     "spoiler",
+                     "code",
+                     "pre",
+                     "text_link",
+                     "custom_emoji",
+                     "blockquote",
+                     "expandable_blockquote",
+                     "url",
+                     "email",
+                     "mention",
+                     "hashtag",
+                     "cashtag",
+                     "bot_command",
+                     "phone_number",
+                     "bank_card"
+                    ],
+                    "type": "string"
+                   },
+                   "url": {
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "type",
+                   "offset",
+                   "length"
+                  ],
+                  "type": "object"
+                 },
+                 "type": "array"
+                },
+                "type": {
+                 "enum": [
+                  "photo",
+                  "video",
+                  "document",
+                  "audio",
+                  "voice",
+                  "animation",
+                  "sticker",
+                  "video_note"
+                 ],
+                 "type": "string"
+                }
+               },
+               "required": [
+                "type",
+                "asset_id"
+               ],
+               "type": "object"
+              },
+              {
+               "properties": {
+                "items": {
+                 "items": {
+                  "properties": {
+                   "asset_id": {
+                    "type": "string"
+                   },
+                   "attributes": {
+                    "description": "duration,width,height,supports_streaming,title,performer,file_name,mime_type,length,has_spoiler,emoji",
+                    "type": "object"
+                   },
+                   "caption": {
+                    "type": "string"
+                   },
+                   "entities": {
+                    "items": {
+                     "description": "Telegram entity; offset/length in UTF-16 code units.",
+                     "properties": {
+                      "custom_emoji_id": {
+                       "type": "string"
+                      },
+                      "language": {
+                       "type": "string"
+                      },
+                      "length": {
+                       "type": "integer"
+                      },
+                      "offset": {
+                       "type": "integer"
+                      },
+                      "type": {
+                       "enum": [
+                        "bold",
+                        "italic",
+                        "underline",
+                        "strikethrough",
+                        "spoiler",
+                        "code",
+                        "pre",
+                        "text_link",
+                        "custom_emoji",
+                        "blockquote",
+                        "expandable_blockquote",
+                        "url",
+                        "email",
+                        "mention",
+                        "hashtag",
+                        "cashtag",
+                        "bot_command",
+                        "phone_number",
+                        "bank_card"
+                       ],
+                       "type": "string"
+                      },
+                      "url": {
+                       "type": "string"
+                      }
+                     },
+                     "required": [
+                      "type",
+                      "offset",
+                      "length"
+                     ],
+                     "type": "object"
+                    },
+                    "type": "array"
+                   },
+                   "type": {
+                    "enum": [
+                     "photo",
+                     "video",
+                     "document",
+                     "audio",
+                     "voice",
+                     "animation",
+                     "sticker",
+                     "video_note"
+                    ],
+                    "type": "string"
+                   }
+                  },
+                  "required": [
+                   "type",
+                   "asset_id"
+                  ],
+                  "type": "object"
+                 },
+                 "maxItems": 10,
+                 "minItems": 2,
+                 "type": "array"
+                },
+                "type": {
+                 "const": "album"
+                }
+               },
+               "required": [
+                "type",
+                "items"
+               ],
+               "type": "object"
+              }
+             ]
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+           }
+          },
+          "required": [
+           "messages"
+          ],
+          "type": "object"
+         },
+         "targets": {
+          "description": "Canonical chat ids",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         }
+        },
+        "required": [
+         "payload",
+         "targets"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Create an immutable publication job (Idempotency-Key required)",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
+  "/v1/jobs/{job_id}": {
+   "get": {
+    "operationId": "get_job_v1_jobs__job_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job_id",
+      "required": true,
+      "schema": {
+       "title": "Job Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Get Job V1 Jobs  Job Id  Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Aggregate and per-target state, attempts and Telegram message ids",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
+  "/v1/jobs/{job_id}/cancel": {
+   "post": {
+    "operationId": "cancel_job_v1_jobs__job_id__cancel_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job_id",
+      "required": true,
+      "schema": {
+       "title": "Job Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "targets": {
+          "description": "Subset (revocation); omit = all",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Cancel Job V1 Jobs  Job Id  Cancel Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Bad request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Missing/invalid API key"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Not found (or not owned)"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Idempotency conflict"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Too large / quota"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Validation error"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rate limit / quota"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "error": {
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "details": {
+             "type": "object"
+            },
+            "message": {
+             "type": "string"
+            },
+            "retry_after": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "code",
+            "message"
+           ],
+           "type": "object"
+          }
+         },
+         "required": [
+          "error"
+         ],
+         "type": "object"
+        }
+       }
+      },
+      "description": "Sender account not ready"
+     }
+    },
+    "summary": "Idempotently cancel unsent portions (optionally a target subset)",
+    "tags": [
+     "jobs"
+    ]
+   }
+  }
+ }
+}
