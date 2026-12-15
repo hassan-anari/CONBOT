@@ -36,6 +36,7 @@ class PackCb(CallbackData, prefix="pk"):
     a: str
     id: int = 0
     p: int = 1
+    f: str = "a"
 
 
 class BuildCb(CallbackData, prefix="pb"):

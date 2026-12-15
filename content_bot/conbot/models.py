@@ -80,3 +80,90 @@ class DestinationAssignment(Base):
                                                   primary_key=True)
     created_by: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+# ---- Emoji packs (Phase 04) ----
+PACK_ACTIVE = "active"
+PACK_INACTIVE = "inactive"
+PACK_REMOVED = "removed"
+KIND_ADAPTIVE = "adaptive"
+KIND_NON_ADAPTIVE = "non_adaptive"
+
+
+class EmojiPack(Base):
+    """Registry entry for a real Telegram custom emoji set. Never hard-deleted (history)."""
+
+    __tablename__ = "emoji_packs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    short_name: Mapped[str] = mapped_column(String(64), unique=True)
+    title: Mapped[str] = mapped_column(String(128))
+    label: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    origin: Mapped[str] = mapped_column(String(16), default="registered")
+    status: Mapped[str] = mapped_column(String(16), default=PACK_ACTIVE)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    emoji_count: Mapped[int] = mapped_column(Integer, default=0)
+    registered_by: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class PackEmoji(Base):
+    __tablename__ = "pack_emojis"
+    __table_args__ = (Index("ix_pack_emojis_pack_pos", "pack_id", "position", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pack_id: Mapped[int] = mapped_column(ForeignKey("emoji_packs.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    custom_emoji_id: Mapped[str] = mapped_column(String(32))
+    emoji: Mapped[str] = mapped_column(String(32))
+    file_id: Mapped[str] = mapped_column(String(255))
+    sticker_format: Mapped[str] = mapped_column(String(16), default="static")
+    # The one custom emoji used for conversion of its Unicode emoji (duplicates resolved explicitly).
+    primary: Mapped[bool] = mapped_column(default=False)
+
+
+class PackBuild(Base):
+    """Durable custom pack builder session (selection survives FSM/Redis loss; safe retry)."""
+
+    __tablename__ = "pack_builds"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|creating|created|failed|abandoned
+    source_pack_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    selected_json: Mapped[str] = mapped_column(Text, default="[]")       # PackEmoji ids, in selection order
+    resolutions_json: Mapped[str] = mapped_column(Text, default="{}")    # unicode -> PackEmoji id
+    title: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    short_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_set: Mapped[bool] = mapped_column(default=False)
+    added_count: Mapped[int] = mapped_column(Integer, default=0)
+    result_pack_id: Mapped[int | None] = mapped_column(ForeignKey("emoji_packs.id"), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class UiPackSetting(Base):
+    """Singleton (id=1): bot UI icon pack, independent of content packs."""
+
+    __tablename__ = "ui_pack_setting"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    short_name: Mapped[str | None] = mapped_column(String(64), nullable=True)  # None = default pack
+    mapping_json: Mapped[str] = mapped_column(Text, default="{}")
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class UiPackCache(Base):
+    """Last known semantic mapping of a UI pack (used for the default/fallback pack across restarts)."""
+
+    __tablename__ = "ui_pack_cache"
+
+    short_name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mapping_json: Mapped[str] = mapped_column(Text, default="{}")
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

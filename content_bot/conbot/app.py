@@ -33,6 +33,13 @@ class AppContext:
         app = cls(settings=settings, db=db, resolver=ActorResolver(settings, db), sender=sender)
         app.services["admins"] = AdminService(db, settings.main_admin_ids)
         app.services["destinations"] = DestinationService(db)
+        from conbot.services.builder import BuilderService
+        from conbot.services.packs import PackService
+        from conbot.services.ui_pack import UiPackService
+
+        app.services["packs"] = PackService(db)
+        app.services["builder"] = BuilderService(db, app.services["packs"], settings.premium_pack_owner_id)
+        app.services["ui_pack"] = UiPackService(db, app.theme, settings.default_ui_pack_link)
         return app
 
     @property
@@ -42,3 +49,15 @@ class AppContext:
     @property
     def destinations(self):
         return self.services["destinations"]
+
+    @property
+    def packs(self):
+        return self.services["packs"]
+
+    @property
+    def builder(self):
+        return self.services["builder"]
+
+    @property
+    def ui_pack(self):
+        return self.services["ui_pack"]

@@ -49,6 +49,10 @@ async def run() -> int:
                            state_ttl=FSM_TTL_SECONDS, data_ttl=FSM_TTL_SECONDS)
     app.services["redis"] = redis
     bot = Bot(settings.telegram_bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    from conbot.bot.icon_fallback import IconFallbackMiddleware
+
+    bot.session.middleware(IconFallbackMiddleware(app.theme))
+    await app.ui_pack.load(bot)
     from conbot.workers import start_background_workers
 
     dp = build_dispatcher(app, storage, UpdateIdempotency(redis, identity))

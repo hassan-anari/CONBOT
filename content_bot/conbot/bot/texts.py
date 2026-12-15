@@ -85,3 +85,69 @@ ERRORS = {
     "invalid_transition": "این تغییر وضعیت مجاز نیست.",
     "not_found": "مورد یافت نشد.",
 }
+
+# ---- Phase 04: emoji packs & UI ----
+BTN_PACKS = "پک‌های ایموجی"
+BTN_ADD_PACK = "ثبت پک"
+BTN_BUILDER = "ساخت پک جدید"
+BTN_SET_DEFAULT = "پیش‌فرض محتوا"
+BTN_REMOVE = "حذف از فهرست"
+BTN_ADAPTIVE = "تطبیقی (Adaptive)"
+BTN_NON_ADAPTIVE = "غیرتطبیقی (Non-Adaptive)"
+BTN_SOURCES_DONE = "ادامه: انتخاب ایموجی‌ها"
+BTN_SELECTION_DONE = "ادامه"
+BTN_CREATE = "ساخت پک"
+BTN_RETRY = "تلاش مجدد"
+BTN_RESET_DEFAULT = "بازگشت به پیش‌فرض"
+KIND_LABELS = {"adaptive": "تطبیقی (Adaptive)", "non_adaptive": "غیرتطبیقی (Non-Adaptive)"}
+PACK_STATUS = {"active": "فعال", "inactive": "غیرفعال", "removed": "حذف‌شده از فهرست"}
+FILTER_PACK = {"a": "فعال", "i": "غیرفعال", "r": "حذف‌شده"}
+PACKS_TITLE = "<b>پک‌های ایموجی</b> — {filter}"
+PACK_ASK_LINK = "لینک پک ایموجی (مثل https://t.me/addemoji/NAME) را بفرستید."
+PACK_PREVIEW = "<b>{title}</b>\nنوع: {kind}\nتعداد: {count}\nنمونه‌ها:\n{samples}"
+PACK_VIEW = ("<b>{label}</b>\nعنوان: {title}\nنوع: {kind}\nتعداد: {count}\nوضعیت: {status}\n"
+             "پیش‌فرض محتوا: {default}\nلینک: {link}\nنمونه‌ها:\n{samples}")
+PACK_REGISTERED = "پک ثبت شد."
+PACK_REMOVE_CONFIRM = "این پک از فهرست حذف می‌شود (سابقه حفظ می‌شود). ادامه می‌دهید؟"
+PACK_ASK_LABEL = "برچسب داخلی جدید پک را بفرستید."
+YES = "بله"
+NO = "خیر"
+
+BUILDER_KIND = "<b>ساخت پک جدید</b>\nنوع پک را انتخاب کنید. پک‌های تطبیقی و غیرتطبیقی قابل ترکیب نیستند."
+BUILDER_SOURCES = "<b>پک‌های منبع ({kind})</b>\nیک یا چند پک را انتخاب کنید."
+BUILDER_PAGE = "<b>انتخاب ایموجی‌ها</b> — انتخاب‌شده: {count}\n{lines}\n{page}"
+BUILDER_CONFLICT = ("<b>تداخل نگاشت</b>\nچند ایموجی سفارشی برای «{emoji}» انتخاب شده است.\n"
+                    "کدام برای تبدیل استفاده شود؟\n{lines}")
+BUILDER_ASK_TITLE = "عنوان پک جدید را بفرستید (حداکثر ۶۴ نویسه)."
+BUILDER_ASK_NAME = ("نام کوتاه لاتین پک را بفرستید (حروف/عدد/زیرخط، با حرف شروع شود).\n"
+                    "نام نهایی: <code>NAME_by_{bot}</code>")
+BUILDER_PREVIEW = ("<b>پیش‌نمایش پک</b>\nعنوان: {title}\nنام: <code>{name}</code>\nنوع: {kind}\nتعداد: {count}\n"
+                   "مالک: حساب پریمیوم تنظیم‌شده\n{samples}\n\n"
+                   "با تأیید، شما اعلام می‌کنید که مجوز استفاده از این طرح‌ها را دارید.")
+BUILDER_CREATING = "در حال ساخت پک در تلگرام…"
+BUILDER_CREATED = "پک ساخته، بررسی و ثبت شد:\n{link}"
+BUILDER_FAILED = "ساخت پک ناموفق بود ({code}). می‌توانید با خیال راحت دوباره تلاش کنید."
+
+UI_ASK_LINK = ("لینک پک ایموجی جدید برای آیکون‌های ربات را بفرستید.\nپیش‌فرض: https://t.me/addemoji/tgmacicons")
+UI_PREVIEW = "<b>پیش‌نمایش آیکون‌ها</b> ({count} آیکون)\n{lines}\n\nپک فعلی تا تأیید تغییر نمی‌کند."
+UI_APPLIED = "پک آیکون ربات فعال شد."
+UI_RESET_DONE = "پک آیکون ربات به پیش‌فرض بازگشت."
+UI_INVALID = "پک نامعتبر است؛ پک فعلی بدون تغییر ماند."
+
+ERRORS.update({
+    "invalid_pack_link": "لینک پک معتبر نیست.",
+    "pack_not_found": "پک یافت نشد.",
+    "not_custom_emoji_pack": "این پک، پک ایموجی سفارشی نیست.",
+    "pack_empty": "پک خالی است.",
+    "mixed_pack": "این پک ترکیبی از ایموجی تطبیقی و غیرتطبیقی است و پذیرفته نمی‌شود.",
+    "duplicate_pack": "این پک قبلاً ثبت شده است.",
+    "mixed_kinds": "ترکیب پک‌های تطبیقی و غیرتطبیقی مجاز نیست.",
+    "too_many": "حداکثر ۲۰۰ ایموجی قابل انتخاب است.",
+    "invalid_title": "عنوان معتبر نیست.",
+    "invalid_short_name": "نام کوتاه معتبر نیست.",
+    "empty_selection": "هیچ ایموجی انتخاب نشده است.",
+    "unresolved_conflicts": "ابتدا تداخل‌های نگاشت را رفع کنید.",
+    "missing_identity": "عنوان و نام پک لازم است.",
+    "build_locked": "این ساخت دیگر قابل ویرایش نیست.",
+    "ui_pack_no_icons": "هیچ آیکون معنایی در این پک یافت نشد.",
+})

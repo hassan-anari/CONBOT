@@ -12,7 +12,7 @@ def feature_routers() -> list[Router]:
     from conbot.bot.handlers import common
 
     routers: list[Router] = [common.router]
-    for module_name in ("admin_management", "destinations", "packs", "ui_pack", "content", "review", "jobs"):
+    for module_name in ("ui_pack", "admin_management", "destinations", "packs", "content", "review", "jobs"):
         try:
             module = __import__(f"conbot.bot.handlers.{module_name}", fromlist=["router"])
         except ModuleNotFoundError as exc:
