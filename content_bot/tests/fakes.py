@@ -73,3 +73,64 @@ def install_chats(session, chats: dict[int, tuple]) -> None:
 
     session.responders["GetChat"] = get_chat
     session.responders["GetChatMember"] = get_member
+
+
+def sticker(custom_id: str, emoji: str, *, adaptive: bool = False, set_name: str = "s"):
+    from aiogram.types import Sticker
+
+    return Sticker(file_id=f"file-{custom_id}", file_unique_id=f"u-{custom_id}", type="custom_emoji", width=100,
+                   height=100, is_animated=False, is_video=False, emoji=emoji, set_name=set_name,
+                   custom_emoji_id=custom_id, needs_repainting=adaptive)
+
+
+def sticker_set(name: str, emojis: list[tuple[str, str]], *, adaptive: bool = False, kind: str = "custom_emoji",
+                title: str | None = None):
+    from aiogram.types import StickerSet
+
+    return StickerSet(name=name, title=title or f"Pack {name}", sticker_type=kind,
+                      stickers=[sticker(cid, e, adaptive=adaptive, set_name=name) for cid, e in emojis])
+
+
+class StickerRegistry:
+    """Mock Bot API sticker set storage: getStickerSet / createNewStickerSet / addStickerToSet."""
+
+    def __init__(self, session) -> None:
+        self.sets: dict = {}
+        self.fail_add_once = False
+        self._counter = 9000
+        session.responders["GetStickerSet"] = self.get
+        session.responders["CreateNewStickerSet"] = self.create
+        session.responders["AddStickerToSet"] = self.add
+
+    def put(self, s) -> None:
+        self.sets[s.name] = s
+
+    def get(self, method):
+        from aiogram.exceptions import TelegramBadRequest
+
+        if method.name not in self.sets:
+            raise TelegramBadRequest(method=method, message="STICKERSET_INVALID")
+        return self.sets[method.name]
+
+    def _new(self, name, input_sticker, adaptive):
+        self._counter += 1
+        return sticker(str(self._counter), input_sticker.emoji_list[0], adaptive=adaptive, set_name=name)
+
+    def create(self, method):
+        adaptive = bool(method.needs_repainting)
+        from aiogram.types import StickerSet
+
+        self.sets[method.name] = StickerSet(name=method.name, title=method.title, sticker_type="custom_emoji",
+                                            stickers=[self._new(method.name, s, adaptive) for s in method.stickers])
+        return True
+
+    def add(self, method):
+        from aiogram.exceptions import TelegramBadRequest
+
+        if self.fail_add_once:
+            self.fail_add_once = False
+            raise TelegramBadRequest(method=method, message="temporary")
+        current = self.sets[method.name]
+        adaptive = bool(current.stickers[0].needs_repainting)
+        current.stickers.append(self._new(method.name, method.sticker, adaptive))
+        return True
