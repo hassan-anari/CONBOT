@@ -134,3 +134,98 @@ class StickerRegistry:
         adaptive = bool(current.stickers[0].needs_repainting)
         current.stickers.append(self._new(method.name, method.sticker, adaptive))
         return True
+
+
+class FakeSenderJobs(FakeSender):
+    """Stateful in-memory model of Sender API v1 job semantics (idempotency, cancel, results)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.assets: dict[str, dict] = {}
+        self.jobs: dict[str, dict] = {}
+        self.by_key: dict[str, str] = {}
+        self.fail_next: list[Exception] = []
+        self.lose_response_once = False
+        self.on_create = None
+        self.cancel_calls: list[tuple] = []
+        self.create_calls: list[str] = []
+
+    async def upload_asset(self, path, *, sha256, mime_type, file_name):
+        import hashlib
+
+        data = path.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == sha256
+        asset_id = f"as_{len(self.assets) + 1}"
+        self.assets[asset_id] = {"size": len(data), "sha256": sha256, "mime_type": mime_type}
+        return {"id": asset_id, "sha256": sha256, "size_bytes": len(data)}
+
+    async def create_job(self, key, body):
+        import json
+
+        self.create_calls.append(key)
+        if self.fail_next:
+            raise self.fail_next.pop(0)
+        if self.on_create:
+            hook, self.on_create = self.on_create, None
+            hook()
+        canonical = json.dumps(body, sort_keys=True)
+        if key in self.by_key:
+            job = self.jobs[self.by_key[key]]
+            if job["_canonical"] != canonical:
+                raise SenderApiError(409, "idempotency_conflict", "")
+        else:
+            job_id = f"jb_{len(self.jobs) + 1}"
+            state = "scheduled" if body.get("due_at") else "queued"
+            self.jobs[job_id] = {"id": job_id, "state": state, "_canonical": canonical, "body": body,
+                                 "targets": [{"chat_id": c, "state": state, "attempts": 0, "message_ids": [],
+                                              "error": None, "sent_at": None} for c in body["targets"]]}
+            self.by_key[key] = job_id
+            job = self.jobs[job_id]
+        if self.lose_response_once:
+            self.lose_response_once = False
+            from conbot.sender_client import SenderUnavailable
+
+            raise SenderUnavailable("response lost")
+        return self._public(job)
+
+    def _public(self, job):
+        return {k: v for k, v in job.items() if not k.startswith("_") and k != "body"}
+
+    def _aggregate(self, job):
+        states = {t["state"] for t in job["targets"]}
+        terminal = {"sent", "failed", "cancelled", "delivery_unknown"}
+        if len(states) == 1:
+            job["state"] = states.pop()
+        elif states - terminal:
+            job["state"] = "in_progress"
+        else:
+            job["state"] = "partial" if "sent" in states else "mixed"
+
+    def complete(self, job_id, outcomes: dict[int, tuple[str, list[int], str | None]]):
+        job = self.jobs[job_id]
+        for t in job["targets"]:
+            if t["chat_id"] in outcomes:
+                state, ids, err = outcomes[t["chat_id"]]
+                t.update(state=state, message_ids=ids, attempts=1, error={"code": err} if err else None,
+                         sent_at="2026-12-20T10:00:00+00:00" if state == "sent" else None)
+        self._aggregate(job)
+
+    async def get_job(self, job_id):
+        return self._public(self.jobs[job_id])
+
+    async def cancel_job(self, job_id, targets=None):
+        self.cancel_calls.append((job_id, targets))
+        job = self.jobs[job_id]
+        result = {"cancelled": [], "in_flight": [], "already_sent": [], "not_cancellable": [], "not_in_job": []}
+        for t in job["targets"]:
+            if targets and t["chat_id"] not in targets:
+                continue
+            if t["state"] in ("queued", "scheduled", "retry_wait", "cancelled"):
+                t["state"] = "cancelled"
+                result["cancelled"].append(t["chat_id"])
+            elif t["state"] == "sending":
+                result["in_flight"].append(t["chat_id"])
+            elif t["state"] == "sent":
+                result["already_sent"].append(t["chat_id"])
+        self._aggregate(job)
+        return {"job": self._public(job), **result}

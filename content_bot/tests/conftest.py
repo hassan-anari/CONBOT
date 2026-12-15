@@ -45,11 +45,11 @@ def settings(env):
 
 @pytest.fixture
 def app(settings):
-    from tests.fakes import FakeSender
+    from tests.fakes import FakeSenderJobs
 
     db = Database(settings.database_url)
     db.create_all_for_tests()
-    context = AppContext.build(settings, db=db, sender=FakeSender())
+    context = AppContext.build(settings, db=db, sender=FakeSenderJobs())
     yield context
     db.dispose()
 

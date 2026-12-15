@@ -7,3 +7,4 @@ ignore = ["E501", "B008", "B904"]
 
 [lint.isort]
 known-first-party = ["sender", "conbot", "tests", "integration_tests"]
+known-third-party = ["alembic", "aiogram", "sqlalchemy", "telethon", "fastapi"]
