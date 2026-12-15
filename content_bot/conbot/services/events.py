@@ -18,3 +18,29 @@ def target_revoked(session: Session, destination_id: int, content_admin_id: int 
     """A destination was deactivated/archived (content_admin_id None) or an assignment was removed."""
     for listener in list(_target_revoked):
         listener(session, destination_id, content_admin_id, actor)
+
+
+# listener(session, content, revision): approved/bypassed content is ready for durable handoff.
+_content_approved: list[Callable] = []
+# listener(session, content, actor_telegram_id): silent Main Admin cancellation.
+_content_cancelled: list[Callable] = []
+
+
+def on_content_approved(listener: Callable) -> None:
+    if listener not in _content_approved:
+        _content_approved.append(listener)
+
+
+def on_content_cancelled(listener: Callable) -> None:
+    if listener not in _content_cancelled:
+        _content_cancelled.append(listener)
+
+
+def content_approved(session: Session, content, revision) -> None:
+    for listener in list(_content_approved):
+        listener(session, content, revision)
+
+
+def content_cancelled(session: Session, content, actor: int) -> None:
+    for listener in list(_content_cancelled):
+        listener(session, content, actor)
