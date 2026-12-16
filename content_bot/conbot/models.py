@@ -131,11 +131,11 @@ class PackBuild(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     actor_telegram_id: Mapped[int] = mapped_column(BigInteger)
-    kind: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(16))  # adaptive | non_adaptive | unset (until the first source)
     status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|creating|created|failed|abandoned
     source_pack_ids_json: Mapped[str] = mapped_column(Text, default="[]")
-    selected_json: Mapped[str] = mapped_column(Text, default="[]")       # PackEmoji ids, in selection order
-    resolutions_json: Mapped[str] = mapped_column(Text, default="{}")    # unicode -> PackEmoji id
+    selected_json: Mapped[str] = mapped_column(Text, default="[]")       # PackBuildEntry ids, in selection order
+    resolutions_json: Mapped[str] = mapped_column(Text, default="{}")    # unicode -> PackBuildEntry id
     title: Mapped[str | None] = mapped_column(String(64), nullable=True)
     short_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_set: Mapped[bool] = mapped_column(default=False)
@@ -145,6 +145,24 @@ class PackBuild(Base):
     last_error: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class PackBuildEntry(Base):
+    """Builder-scoped copy of one source custom emoji (F04). Lives only as long as its build's workflow:
+    deleted when the build is created or abandoned. Source packs are never registered in the library."""
+
+    __tablename__ = "pack_build_entries"
+    __table_args__ = (Index("ix_pack_build_entries_build_source", "build_id", "source_name", "position", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    build_id: Mapped[int] = mapped_column(ForeignKey("pack_builds.id", ondelete="CASCADE"), index=True)
+    source_name: Mapped[str] = mapped_column(String(64))
+    source_title: Mapped[str] = mapped_column(String(128), default="")
+    position: Mapped[int] = mapped_column(Integer)
+    custom_emoji_id: Mapped[str] = mapped_column(String(32))
+    emoji: Mapped[str] = mapped_column(String(32))
+    file_id: Mapped[str] = mapped_column(String(255))
+    sticker_format: Mapped[str] = mapped_column(String(16), default="static")
 
 
 class UiPackSetting(Base):

@@ -19,6 +19,7 @@ author explicitly; nothing is dropped silently.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import secrets
@@ -287,6 +288,7 @@ class AlbumService:
             audit(s, coll.author_telegram_id, "album.built", "album", coll.id, content=content_id,
                   revision=revision_id, items=len(items), generation=generation)
             return {"kind": "built", "author": coll.author_telegram_id, "chat_id": coll.chat_id,
+                    "target": coll.target_content_id,
                     "content_id": content_id, "revision_id": revision_id, "count": len(items),
                     "regenerated": regenerated}
 
@@ -304,9 +306,15 @@ class AlbumService:
             if outcome["kind"] == "late":
                 await bot.send_message(author, texts.ALBUM_LATE.format(count=fa(outcome["count"])))
                 return
+            adopted = await self._set_fsm(bot, outcome)
+            if adopted is False:
+                # The author left this workflow meanwhile: the draft built from the album is abandoned
+                # (never submitted) and no stale pack choice is offered.
+                with contextlib.suppress(Exception):
+                    self.app.content.abandon_by_telegram(author, outcome["content_id"])
+                return
             notice = texts.ALBUM_UPDATED if outcome["regenerated"] else texts.ALBUM_RECEIVED
             await bot.send_message(author, notice.format(count=fa(outcome["count"])))
-            await self._set_fsm(bot, outcome)
             from conbot.bot.handlers.content import pack_choice_view
 
             body, keyboard = pack_choice_view(self.app, outcome["content_id"], outcome["revision_id"])
@@ -314,10 +322,21 @@ class AlbumService:
         except TelegramAPIError:
             LOGGER.warning("album notice delivery failed")
 
-    async def _set_fsm(self, bot, outcome: dict) -> None:
+    def abandon_collecting(self, author_telegram_id: int) -> int:
+        """/start, /cancel, menu navigation: albums of this author still being collected or awaiting a pack
+        choice are closed, so delayed components can never reopen a workflow the author left."""
+        now = utcnow()
+        with self.db.tx() as s:
+            rows = s.scalars(select(AlbumCollection).where(AlbumCollection.author_telegram_id == author_telegram_id,
+                                                           AlbumCollection.state == ALB_COLLECTING)).all()
+            for coll in rows:
+                coll.state, coll.error, coll.updated_at = ALB_FAILED, "abandoned", now
+            return len(rows)
+
+    async def _set_fsm(self, bot, outcome: dict) -> bool | None:
         storage = self.app.services.get("fsm_storage")
         if storage is None:
-            return
+            return None
         from aiogram.fsm.context import FSMContext
         from aiogram.fsm.storage.base import StorageKey
 
@@ -326,6 +345,18 @@ class AlbumService:
         ctx = FSMContext(storage, StorageKey(bot_id=bot.id, chat_id=outcome["chat_id"], user_id=outcome["author"]))
         data = await ctx.get_data()
         state = await ctx.get_state()
-        if state in (None, Compose.waiting_content.state) or data.get("content_id") in (None, outcome["content_id"]):
+        # Adopt the built album only into the workflow that is still collecting it: the author is waiting for
+        # content and either has no draft yet or this album's draft. Any other state (home after /start or
+        # /cancel, another workflow, a newer draft) is never overwritten by a delayed album (S01/S02).
+        current = data.get("content_id")
+        if state == Compose.waiting_content.state and (current is None or int(current) == outcome["content_id"]
+                                                       or int(current) == (outcome.get("target") or -1)):
             await ctx.set_state(Compose.choosing_pack)
             await ctx.update_data(content_id=outcome["content_id"], revision_id=outcome["revision_id"])
+            return True
+        if state in (Compose.choosing_pack.state, Compose.previewing.state) and current is not None \
+                and int(current) == outcome["content_id"]:
+            await ctx.update_data(revision_id=outcome["revision_id"])  # regenerated draft of this workflow
+            await ctx.set_state(Compose.choosing_pack)
+            return True
+        return False

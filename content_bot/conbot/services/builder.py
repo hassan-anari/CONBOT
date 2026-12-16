@@ -1,6 +1,7 @@
-"""Custom pack builder: select emoji from homogeneous source packs, resolve duplicate Unicode
-mappings explicitly, then create a REAL Telegram custom emoji set via the Bot API under the
-configured Premium owner, verify it and register it automatically. Safe to retry."""
+"""Custom pack builder: source packs are given directly as Telegram links (registered library packs may
+also be used), individual emoji are selected, duplicate Unicode mappings are resolved explicitly, then a
+REAL Telegram custom emoji set is created via the Bot API under the configured Premium owner, verified and
+registered. Only the resulting pack is registered; source packs never are. Safe to retry."""
 from __future__ import annotations
 
 import json
@@ -10,20 +11,30 @@ from dataclasses import dataclass
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import InputSticker
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from conbot.database import Database
 from conbot.db import utcnow
 from conbot.emoji import normalize
 from conbot.errors import DomainError, NotFound
-from conbot.models import PACK_ACTIVE, EmojiPack, PackBuild, PackEmoji
+from conbot.models import PACK_ACTIVE, EmojiPack, PackBuild, PackBuildEntry, PackEmoji
 from conbot.services.audit import audit
-from conbot.services.packs import PackService, fetch_custom_emoji_set
+from conbot.services.packs import (
+    PackService,
+    classify,
+    fetch_custom_emoji_set,
+    parse_pack_link,
+    sticker_format,
+)
 
 MAX_SET_SIZE = 200          # Telegram limit for custom emoji sets
 INITIAL_BATCH = 50          # createNewStickerSet accepts at most 50 stickers
-BUILDER_PAGE = 10
+BUILDER_PAGE = 20          # selectable emoji per page (4 rows of 5 buttons)
 _SHORT = re.compile(r"^[A-Za-z](?!.*__)[A-Za-z0-9_]*$")
+
+
+MAX_SOURCES = 20             # source packs per build (each holds at most 200 custom emoji)
+KIND_UNSET = "unset"
 
 
 @dataclass
@@ -31,7 +42,7 @@ class BuildState:
     id: int
     kind: str
     status: str
-    sources: list[int]
+    sources: list[tuple[str, str, int]]   # (short name, title, entries)
     selected: list[int]
     resolutions: dict[str, int]
     title: str | None
@@ -42,10 +53,29 @@ class BuildState:
     created_set: bool
 
 
-def _state(row: PackBuild) -> BuildState:
-    return BuildState(row.id, row.kind, row.status, json.loads(row.source_pack_ids_json), json.loads(row.selected_json),
+@dataclass
+class AddReport:
+    added: list[tuple[str, int]]          # (short name, emoji count)
+    errors: list[tuple[str, str]]         # (raw link, error code)
+
+
+def _sources(s, build_id: int) -> list[tuple[str, str, int]]:
+    rows = s.execute(select(PackBuildEntry.source_name, PackBuildEntry.source_title, func.count(PackBuildEntry.id),
+                            func.min(PackBuildEntry.id))
+                     .where(PackBuildEntry.build_id == build_id)
+                     .group_by(PackBuildEntry.source_name, PackBuildEntry.source_title)).all()
+    return [(n, t, c) for n, t, c, _first in sorted(rows, key=lambda r: r[3])]
+
+
+def _state(row: PackBuild, s) -> BuildState:
+    return BuildState(row.id, row.kind, row.status, _sources(s, row.id), json.loads(row.selected_json),
                       json.loads(row.resolutions_json), row.title, row.short_name, row.result_pack_id, row.last_error,
                       row.added_count, row.created_set)
+
+
+def split_links(raw: str) -> list[str]:
+    """Several links per message: one per line, or separated by spaces/commas."""
+    return [part for part in re.split(r"[\s,،]+", raw or "") if part]
 
 
 def full_set_name(base: str, bot_username: str) -> str:
@@ -68,6 +98,10 @@ def validate_title(title: str) -> str:
 
 
 class BuilderService:
+    """Builder workflow. Sources are given as Telegram links (or picked from the library); their emoji are
+    copied into builder-scoped ``PackBuildEntry`` rows that are deleted on completion or abandonment. Only
+    the resulting pack is ever registered in the library."""
+
     def __init__(self, db: Database, packs: PackService, owner_id: int) -> None:
         self.db = db
         self.packs = packs
@@ -79,51 +113,129 @@ class BuilderService:
             raise NotFound("build")
         return row
 
-    def start(self, actor: int, kind: str) -> BuildState:
-        if kind not in ("adaptive", "non_adaptive"):
+    @staticmethod
+    def _editable(row: PackBuild) -> None:
+        if row.status != "draft":
+            raise DomainError("build_locked")
+
+    def start(self, actor: int, kind: str = KIND_UNSET) -> BuildState:
+        if kind not in ("adaptive", "non_adaptive", KIND_UNSET):
             raise DomainError("invalid_kind")
+        self.abandon_unstarted(actor)  # one open builder workflow per Main Admin
         with self.db.tx() as s:
             row = PackBuild(actor_telegram_id=actor, kind=kind)
             s.add(row)
             s.flush()
-            return _state(row)
+            return _state(row, s)
 
     def get(self, actor: int, build_id: int) -> BuildState:
         with self.db.tx() as s:
-            return _state(self._row(s, build_id, actor))
+            return _state(self._row(s, build_id, actor), s)
 
-    def toggle_source(self, actor: int, build_id: int, pack_id: int) -> BuildState:
+    # ---- sources -----------------------------------------------------------------------------
+    def _add_stickers(self, s, row: PackBuild, name: str, title: str, kind: str, stickers) -> int:
+        if row.kind == KIND_UNSET:
+            row.kind = kind
+        elif kind != row.kind:
+            raise DomainError("mixed_kinds")  # Adaptive and Non-Adaptive are never mixed
+        if len(_sources(s, row.id)) >= MAX_SOURCES:
+            raise DomainError("too_many_sources")
+        for position, st in enumerate(stickers):
+            s.add(PackBuildEntry(build_id=row.id, source_name=name, source_title=(title or name)[:128],
+                                 position=position, custom_emoji_id=str(st["custom_emoji_id"]),
+                                 emoji=(st["emoji"] or "")[:32], file_id=st["file_id"], sticker_format=st["format"]))
+        row.updated_at = utcnow()
+        return len(stickers)
+
+    def _has_source(self, s, build_id: int, name: str) -> bool:
+        return s.scalar(select(PackBuildEntry.id).where(PackBuildEntry.build_id == build_id,
+                                                        func.lower(PackBuildEntry.source_name) == name.lower())
+                        .limit(1)) is not None
+
+    async def add_links(self, bot: Bot, actor: int, build_id: int, raw: str) -> AddReport:
+        """Validate and ingest one or more source links. Network calls happen outside DB transactions."""
+        report = AddReport([], [])
+        links = split_links(raw)
+        if not links:
+            report.errors.append(("", "invalid_pack_link"))
+            return report
+        seen: set[str] = set()
+        for link in links:
+            try:
+                name = parse_pack_link(link)
+            except DomainError as exc:
+                report.errors.append((link, exc.code))
+                continue
+            if name.lower() in seen:
+                report.errors.append((link, "duplicate_source"))
+                continue
+            seen.add(name.lower())
+            with self.db.tx() as s:
+                row = self._row(s, build_id, actor)
+                self._editable(row)
+                if self._has_source(s, build_id, name):
+                    report.errors.append((link, "duplicate_source"))
+                    continue
+            try:
+                sticker_set = await fetch_custom_emoji_set(bot, name)
+                kind = classify(sticker_set)
+            except DomainError as exc:
+                report.errors.append((link, exc.code))
+                continue
+            stickers = [{"custom_emoji_id": st.custom_emoji_id, "emoji": st.emoji, "file_id": st.file_id,
+                         "format": sticker_format(st)} for st in sticker_set.stickers]
+            try:
+                with self.db.tx() as s:
+                    row = self._row(s, build_id, actor)
+                    self._editable(row)
+                    if self._has_source(s, build_id, sticker_set.name):
+                        report.errors.append((link, "duplicate_source"))
+                        continue
+                    count = self._add_stickers(s, row, sticker_set.name, sticker_set.title, kind, stickers)
+            except DomainError as exc:
+                report.errors.append((link, exc.code))
+                continue
+            report.added.append((sticker_set.name, count))
+        return report
+
+    def add_library_pack(self, actor: int, build_id: int, pack_id: int) -> BuildState:
+        """A registered library pack may still be used as a source (copied into builder entries)."""
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
-            if row.status != "draft":
-                raise DomainError("build_locked")
+            self._editable(row)
             pack = s.get(EmojiPack, pack_id)
             if pack is None or pack.status != PACK_ACTIVE:
                 raise NotFound("pack")
-            if pack.kind != row.kind:
-                raise DomainError("mixed_kinds")  # Adaptive and Non-Adaptive are never mixed
-            sources = json.loads(row.source_pack_ids_json)
-            if pack_id in sources:
-                sources.remove(pack_id)
-                selected = [e for e in json.loads(row.selected_json)
-                            if s.get(PackEmoji, e) is not None and s.get(PackEmoji, e).pack_id != pack_id]
-                row.selected_json = json.dumps(selected)
-            else:
-                sources.append(pack_id)
-            row.source_pack_ids_json = json.dumps(sources)
-            row.updated_at = utcnow()
-            return _state(row)
+            if self._has_source(s, build_id, pack.short_name):
+                raise DomainError("duplicate_source")
+            emojis = s.scalars(select(PackEmoji).where(PackEmoji.pack_id == pack_id)
+                               .order_by(PackEmoji.position)).all()
+            stickers = [{"custom_emoji_id": e.custom_emoji_id, "emoji": e.emoji, "file_id": e.file_id,
+                         "format": e.sticker_format} for e in emojis]
+            self._add_stickers(s, row, pack.short_name, pack.title, pack.kind, stickers)
+            return _state(row, s)
 
-    def candidates(self, actor: int, build_id: int, page: int) -> tuple[list[PackEmoji], int]:
+    def remove_source(self, actor: int, build_id: int, name: str) -> BuildState:
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
-            sources = json.loads(row.source_pack_ids_json)
-            if not sources:
-                return [], 1
-            q = (select(PackEmoji).join(EmojiPack, EmojiPack.id == PackEmoji.pack_id)
-                 .where(PackEmoji.pack_id.in_(sources), EmojiPack.kind == row.kind)
-                 .order_by(PackEmoji.pack_id, PackEmoji.position))
-            items = s.scalars(q).all()
+            self._editable(row)
+            ids = set(s.scalars(select(PackBuildEntry.id).where(PackBuildEntry.build_id == build_id,
+                                                                PackBuildEntry.source_name == name)).all())
+            s.query(PackBuildEntry).filter(PackBuildEntry.id.in_(ids)).delete(synchronize_session=False)
+            row.selected_json = json.dumps([i for i in json.loads(row.selected_json) if i not in ids])
+            row.resolutions_json = json.dumps({k: v for k, v in json.loads(row.resolutions_json).items()
+                                               if v not in ids}, ensure_ascii=False)
+            if not _sources(s, build_id):
+                row.kind = KIND_UNSET
+            row.updated_at = utcnow()
+            return _state(row, s)
+
+    # ---- selection ---------------------------------------------------------------------------
+    def candidates(self, actor: int, build_id: int, page: int) -> tuple[list[PackBuildEntry], int]:
+        with self.db.tx() as s:
+            self._row(s, build_id, actor)
+            items = s.scalars(select(PackBuildEntry).where(PackBuildEntry.build_id == build_id)
+                              .order_by(PackBuildEntry.id)).all()
             pages = max(1, (len(items) + BUILDER_PAGE - 1) // BUILDER_PAGE)
             page = min(max(1, page), pages)
             chunk = items[(page - 1) * BUILDER_PAGE: page * BUILDER_PAGE]
@@ -131,37 +243,36 @@ class BuilderService:
                 s.expunge(item)
             return chunk, pages
 
-    def toggle_emoji(self, actor: int, build_id: int, emoji_id: int) -> BuildState:
+    def toggle_emoji(self, actor: int, build_id: int, entry_id: int) -> BuildState:
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
-            if row.status != "draft":
-                raise DomainError("build_locked")
-            emoji = s.get(PackEmoji, emoji_id)
-            sources = json.loads(row.source_pack_ids_json)
-            if emoji is None or emoji.pack_id not in sources:
+            self._editable(row)
+            entry = s.get(PackBuildEntry, entry_id)
+            if entry is None or entry.build_id != build_id:
                 raise NotFound("emoji")
             selected = json.loads(row.selected_json)
-            if emoji_id in selected:
-                selected.remove(emoji_id)
+            if entry_id in selected:
+                selected.remove(entry_id)
             else:
                 if len(selected) >= MAX_SET_SIZE:
                     raise DomainError("too_many")
-                selected.append(emoji_id)
+                chosen = {e.custom_emoji_id for e in (s.get(PackBuildEntry, i) for i in selected) if e is not None}
+                if entry.custom_emoji_id in chosen:
+                    raise DomainError("duplicate_emoji")  # the same custom emoji from two sources
+                selected.append(entry_id)
             row.selected_json = json.dumps(selected)
             resolutions = {k: v for k, v in json.loads(row.resolutions_json).items() if v in selected}
-            row.resolutions_json = json.dumps(resolutions)
+            row.resolutions_json = json.dumps(resolutions, ensure_ascii=False)
             row.updated_at = utcnow()
-            return _state(row)
+            return _state(row, s)
 
     def conflicts(self, actor: int, build_id: int) -> dict[str, list[tuple[int, str]]]:
-        """Unicode emoji with more than one selected custom emoji: {unicode: [(PackEmoji.id, custom_id)]}."""
+        """Unicode emoji with more than one selected custom emoji: {unicode: [(entry id, custom_id)]}."""
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
             groups: dict[str, list[tuple[int, str]]] = {}
-            for emoji_id in json.loads(row.selected_json):
-                e = s.get(PackEmoji, emoji_id)
-                if e is not None:
-                    groups.setdefault(normalize(e.emoji), []).append((e.id, e.custom_emoji_id))
+            for e in self._ordered_selection(s, row):
+                groups.setdefault(normalize(e.emoji), []).append((e.id, e.custom_emoji_id))
             return {k: v for k, v in groups.items() if len(v) > 1}
 
     def unresolved(self, actor: int, build_id: int) -> dict[str, list[tuple[int, str]]]:
@@ -169,17 +280,17 @@ class BuilderService:
         return {k: v for k, v in self.conflicts(actor, build_id).items()
                 if state.resolutions.get(k) not in {i for i, _ in v}}
 
-    def resolve(self, actor: int, build_id: int, emoji_id: int) -> BuildState:
+    def resolve(self, actor: int, build_id: int, entry_id: int) -> BuildState:
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
-            e = s.get(PackEmoji, emoji_id)
-            if e is None or emoji_id not in json.loads(row.selected_json):
+            e = s.get(PackBuildEntry, entry_id)
+            if e is None or e.build_id != build_id or entry_id not in json.loads(row.selected_json):
                 raise NotFound("emoji")
             resolutions = json.loads(row.resolutions_json)
-            resolutions[normalize(e.emoji)] = emoji_id
+            resolutions[normalize(e.emoji)] = entry_id
             row.resolutions_json = json.dumps(resolutions, ensure_ascii=False)
             row.updated_at = utcnow()
-            return _state(row)
+            return _state(row, s)
 
     def set_identity(self, actor: int, build_id: int, *, title: str | None = None, short_name: str | None = None,
                      bot_username: str | None = None) -> BuildState:
@@ -192,16 +303,35 @@ class BuilderService:
             if short_name is not None:
                 row.short_name = validate_short_name(short_name, bot_username or "")
             row.updated_at = utcnow()
-            return _state(row)
+            return _state(row, s)
 
     def abandon(self, actor: int, build_id: int) -> None:
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
             if row.status in ("draft", "failed") and not row.created_set:
-                row.status = "abandoned"
+                row.status, row.updated_at = "abandoned", utcnow()
+                self._cleanup(s, build_id)
 
-    def _ordered_selection(self, s, row: PackBuild) -> list[PackEmoji]:
-        return [e for e in (s.get(PackEmoji, i) for i in json.loads(row.selected_json)) if e is not None]
+    def abandon_unstarted(self, actor: int) -> int:
+        """/start, /cancel, menu navigation: drop this Main Admin's open builder drafts that have not created
+        anything on Telegram yet (a partially created set stays retryable)."""
+        with self.db.tx() as s:
+            rows = s.scalars(select(PackBuild).where(PackBuild.actor_telegram_id == actor,
+                                                     PackBuild.status.in_(("draft", "failed")),
+                                                     PackBuild.created_set.is_(False))).all()
+            for row in rows:
+                row.status, row.updated_at = "abandoned", utcnow()
+                self._cleanup(s, row.id)
+            return len(rows)
+
+    @staticmethod
+    def _cleanup(s, build_id: int) -> None:
+        """Temporary source metadata is scoped to the builder workflow (F04)."""
+        s.query(PackBuildEntry).filter(PackBuildEntry.build_id == build_id).delete(synchronize_session=False)
+
+    def _ordered_selection(self, s, row: PackBuild) -> list[PackBuildEntry]:
+        return [e for e in (s.get(PackBuildEntry, i) for i in json.loads(row.selected_json))
+                if e is not None and e.build_id == row.id]
 
     async def create(self, bot: Bot, actor: int, build_id: int) -> BuildState:
         """Create/continue the real set; network calls happen outside DB transactions."""
@@ -209,7 +339,7 @@ class BuilderService:
         with self.db.tx() as s:
             row = self._row(s, build_id, actor)
             if row.status in ("created", "abandoned"):
-                return _state(row)
+                return _state(row, s)
             selection = self._ordered_selection(s, row)
             if not selection:
                 raise DomainError("empty_selection")
@@ -217,9 +347,8 @@ class BuilderService:
                 raise DomainError("unresolved_conflicts")
             if not row.title or not row.short_name:
                 raise DomainError("missing_identity")
-            kinds = {s.get(EmojiPack, e.pack_id).kind for e in selection}
-            if kinds != {row.kind}:
-                raise DomainError("mixed_kinds")
+            if row.kind not in ("adaptive", "non_adaptive"):
+                raise DomainError("mixed_kinds")  # every entry was admitted under the build's single kind
             row.status, row.attempts, row.updated_at = "creating", row.attempts + 1, utcnow()
             name = full_set_name(row.short_name, me.username or "")
             stickers = [InputSticker(sticker=e.file_id, format=e.sticker_format, emoji_list=[e.emoji or "⭐"])
@@ -253,8 +382,9 @@ class BuilderService:
         with self.db.tx() as s:
             row = s.get(PackBuild, build_id)
             row.status, row.result_pack_id, row.last_error, row.updated_at = "created", view.id, None, utcnow()
+            self._cleanup(s, build_id)
             audit(s, actor, "pack.build", "emoji_pack", view.id, build_id=build_id, count=len(stickers))
-            return _state(row)
+            return _state(row, s)
 
     def unresolved_rows(self, s, row: PackBuild) -> dict[str, list[int]]:
         groups: dict[str, list[int]] = {}
@@ -264,7 +394,7 @@ class BuilderService:
         return {k: v for k, v in groups.items() if len(v) > 1 and resolutions.get(k) not in v}
 
     @staticmethod
-    def _primary_positions(selection: list[PackEmoji], resolutions: dict[str, int]) -> dict[str, int]:
+    def _primary_positions(selection: list[PackBuildEntry], resolutions: dict[str, int]) -> dict[str, int]:
         positions: dict[str, int] = {}
         for index, e in enumerate(selection):
             key = normalize(e.emoji)
@@ -287,7 +417,7 @@ class BuilderService:
         with self.db.tx() as s:
             row = s.get(PackBuild, build_id)
             row.status, row.last_error, row.updated_at = "failed", code[:128], utcnow()
-            return _state(row)
+            return _state(row, s)
 
     def selected_rows(self, actor: int, build_id: int) -> list[tuple[str, str]]:
         with self.db.tx() as s:
@@ -299,4 +429,4 @@ class BuilderService:
             row = s.scalar(select(PackBuild).where(PackBuild.actor_telegram_id == actor,
                                                    PackBuild.status.in_(("draft", "failed")))
                            .order_by(PackBuild.id.desc()))
-            return _state(row) if row else None
+            return _state(row, s) if row else None

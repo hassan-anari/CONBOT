@@ -22,6 +22,32 @@ from conbot.logging_setup import configure_logging
 LOGGER = logging.getLogger("conbot")
 
 
+def make_redis(url: str) -> Redis:
+    """RESP2 explicitly (E03). Every Redis feature CONBOT uses (SET NX PX, EVAL Lua, EXPIRE, aiogram
+    RedisStorage) is RESP2; RESP3 brings nothing here, and pinning RESP2 avoids the HELLO probe/fallback on
+    servers or proxies without RESP3 (Redis < 6, some Windows ports). Override: REDIS_PROTOCOL=3."""
+    import os
+
+    protocol = 3 if os.environ.get("REDIS_PROTOCOL", "2").strip() == "3" else 2
+    return Redis.from_url(url, protocol=protocol)
+
+
+BOT_COMMANDS = (("start", "شروع و بازگشت به منوی اصلی"), ("cancel", "انصراف از عملیات جاری"))
+
+
+async def register_commands(bot) -> None:
+    """S05: only /start and /cancel, for private chats; the menu button opens the command list.
+    No Main-Admin-only command is published. Client display remains Telegram's decision."""
+    from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, MenuButtonCommands
+
+    commands = [BotCommand(command=c, description=d) for c, d in BOT_COMMANDS]
+    try:
+        await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception as exc:  # never block startup on a cosmetic call
+        LOGGER.warning("bot command registration failed: %s", type(exc).__name__)
+
+
 def schema_is_current(database_url: str) -> bool:
     from pathlib import Path
 
@@ -62,7 +88,7 @@ async def run() -> int:
         return 2
     app = AppContext.build(settings)
     _secure_dirs(app)
-    redis = Redis.from_url(settings.redis_url)
+    redis = make_redis(settings.redis_url)
     identity = bot_identity(settings.telegram_bot_token)
     lease = PollerLease(redis, identity)
     if not await lease.acquire():
@@ -89,12 +115,16 @@ async def run() -> int:
     from conbot.workers import start_background_workers
 
     dp = build_dispatcher(app, storage, UpdateIdempotency(redis, identity))
+    await register_commands(bot)
     stop = asyncio.Event()
     lost = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        with contextlib.suppress(NotImplementedError):
+        try:
             loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):  # Windows event loops: no add_signal_handler
+            with contextlib.suppress(ValueError, OSError):
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
     renewal = asyncio.create_task(lease.run_renewal(stop, lost))
     workers = await start_background_workers(app, bot, stop)
     polling = asyncio.create_task(dp.start_polling(bot, handle_signals=False))

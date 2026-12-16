@@ -275,6 +275,18 @@ class ContentService:
             content = self._author_content(s, author_id, content_id)
             return author_visible(content) in (C_DRAFT, C_REVISION_REQUIRED)
 
+    def abandon_by_telegram(self, author_telegram_id: int, content_id: int) -> None:
+        """Abandon a never-submitted draft identified by its author's Telegram id (album cleanup)."""
+        from conbot.models import ContentAdmin
+
+        with self.db.tx() as s:
+            content = s.get(Content, content_id)
+            admin = s.scalar(select(ContentAdmin).where(ContentAdmin.telegram_user_id == author_telegram_id))
+            if content is None or admin is None or content.author_id != admin.id:
+                return
+            if content.status == C_DRAFT:
+                content.status, content.updated_at = C_ABANDONED, utcnow()
+
     def abandon(self, author_id: int, content_id: int) -> None:
         with self.db.tx() as s:
             content = self._author_content(s, author_id, content_id)
