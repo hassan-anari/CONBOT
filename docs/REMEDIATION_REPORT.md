@@ -223,6 +223,22 @@ total 370, 0 failed.
 - E05: new `windows` CI job (Python 3.11/3.12, independent venvs, imports, full Sender and Content Bot suites
   incl. cross-process locks and real Sender process startup with the fake transport, migrations).
 
+## 15. Final owner acceptance polish (on top of owner commit `442a141`)
+Owner synchronization kept as-is (neutral filters in the shared helper and the pack list, icon fallback choices,
+mode button wording, status label, default UI pack NewsEmoji); the complete semantic icon set (label, type, id,
+info, user, warning, link) is present. Incomplete sync corrected: the UI-pack prompt still advertised tgmacicons
+(now reads `DEFAULT_UI_EMOJI_PACK`) and one test still assumed tgmacicons as the default.
+- DELTA-01: a template test checks every `{i_*}` placeholder in every system template; the real builder → create →
+  PACK_VIEW path is rendered with a full custom UI pack; a rendering failure after creation now falls back to a
+  plain confirmation, and a repeated tap never creates again (build row stays `created`).
+- DELTA-02: one `filter_row` helper for all ordinary list filters (destinations, content admins, pack registry);
+  review/current/history pages have no filter rows; assignment and emoji selection keep their selected styles.
+- DELTA-03: destination preview fully icon-driven with one status icon per right; system notices
+  (errors, confirmations, success, warnings, prompts, empty states) use `notice()`/`empty()`; toasts stay plain.
+- DELTA-04: `DestReg.waiting_label`; per-registration token in callbacks (stale/repeated/abandoned confirmations
+  answer as stale); shared `clean_label` rule; no migration.
+Tests: `content_bot/tests/test_owner_polish.py`.
+
 ## Status
 No unresolved P0/P1. All P2 findings fixed with regression evidence. Status: **READY-FOR-FINAL-LIVE-DELTA-ACCEPTANCE**
 (subject to the owner-run live checklist; PR #1 not merged).

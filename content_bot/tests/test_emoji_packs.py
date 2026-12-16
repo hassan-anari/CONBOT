@@ -5,6 +5,7 @@ import json
 from sqlalchemy import select
 
 from conbot.app import AppContext
+from conbot.config import DEFAULT_UI_EMOJI_PACK
 from conbot.database import Database
 from conbot.models import EmojiPack, PackEmoji, UiPackSetting
 from tests.conftest import ADMIN_1, AUTHOR
@@ -205,7 +206,7 @@ async def test_ui_pack_command_restricted_to_main_admin(app, dp, bot_session):
 async def test_ui_pack_preview_confirm_invalid_reset_restart(app, dp, bot_session, settings):
     bot, session = bot_session
     reg = _reg(session)
-    reg.put(sticker_set("tgmacicons", [("900", "🏠"), ("901", "📊")]))
+    reg.put(sticker_set(DEFAULT_UI_EMOJI_PACK.rsplit("/", 1)[-1], [("900", "🏠"), ("901", "📊")]))
     reg.put(sticker_set("newicons", [("800", "🏠"), ("801", "✅"), ("802", "❌")]))
     reg.put(sticker_set("content", [("700", "🏠")]))
     await _register_pack(app, dp, bot, "content", [])

@@ -52,3 +52,12 @@ against real Telegram by automated tests (they use a Bot API mock and a Telethon
 - [ ] Select emoji by tapping the actual custom emoji buttons; selection kept across pages and sources.
 - [ ] Create → real pack created and verified; ONLY the new pack appears in «پک‌های ایموجی» (no source packs).
 - [ ] Cancel a builder midway → nothing registered.
+
+## Final owner polish (after `442a141`)
+- [ ] Pack builder: create a pack with the active UI pack → result card shows (no `KeyError`), pack registered once.
+- [ ] Destination, Content Admin and pack lists: Active/Inactive/Archive filters all look identical (no blue, no
+      bullet); the heading names the shown filter. Assignment toggles and emoji selection still highlight selections.
+- [ ] Add destination → preview icons (heading, label, title, type, ID, bot/Sender rights) come from the active UI
+      pack; one status icon per right.
+- [ ] Label step: typed label, «استفاده از عنوان اصلی», «تغییر برچسب», invalid (empty / > 64), `/cancel` and `/start`
+      during the step; confirm → destination listed under the chosen label; the channel's own title is unchanged.

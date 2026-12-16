@@ -43,7 +43,7 @@ Record: commit `__________` · date `__________` · operator `__________`
 ## A04 UI pack
 - [ ] Content admin sending `/set-new-botui-emoji-pack` gets nothing.
 - [ ] Main Admin private chat: send a valid link → preview → confirm → menus show the new icons
-      (Reply Keyboard and message icons) immediately; invalid link → old pack stays; "بازگشت به پیش‌فرض" → tgmacicons; restart keeps choice.
+      (Reply Keyboard and message icons) immediately; invalid link → old pack stays; "بازگشت به پیش‌فرض" → the default UI pack (NewsEmoji); restart keeps choice.
 - [ ] Semantic button colors (navigation default; selection primary; confirm success; reject/cancel danger)
       render on current clients; text readable without color.
 - [ ] Content conversion packs unchanged by UI pack changes.
@@ -110,7 +110,7 @@ Record: commit `__________` · date `__________` · operator `__________`
 - [ ] Remove posting rights mid-run → `no_post_rights`, Main Admins alerted.
 - [ ] (If possible) Premium loss right before a custom-emoji publication → `premium_unavailable`, not stripped;
       Main Admins alerted.
-- [ ] Button colors and custom emoji icons render; UI pack replacement and fallback (tgmacicons).
+- [ ] Button colors and custom emoji icons render; UI pack replacement and fallback (default UI pack).
 - [ ] Message ID mapping for every album member; reconnect after network loss resumes delivery.
 - [ ] Cloud: file > 20 MB → explicit cloud-limit rejection. Local Bot API large files: separate, non-blocking.
 

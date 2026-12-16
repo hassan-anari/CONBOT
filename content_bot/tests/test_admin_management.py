@@ -103,15 +103,32 @@ async def _register_destination(app, dp, bot, session, chat=CHAT, bot_post=True,
     await _feed(dp, bot, callback_update(ADMIN_1, "ds:new:0:1:a"), message_update(ADMIN_1, str(chat)))
 
 
+def _data(session, prefix: str) -> str:
+    return next(d for d in callback_datas(last_markup(session)) if d.startswith(prefix))
+
+
+async def _confirm_destination(dp, bot, session, label: str | None = None):
+    """DELTA-04: label step (custom text or the Telegram title), then the final preview's confirmation."""
+    if label is None:
+        await dp.feed_update(bot, callback_update(ADMIN_1, _data(session, "ds:lt:")))
+    else:
+        await dp.feed_update(bot, message_update(ADMIN_1, label))
+    await dp.feed_update(bot, callback_update(ADMIN_1, _data(session, "ds:ok:")))
+
+
+def _no_register_controls(session) -> bool:
+    return not any(d.startswith(("ds:ok:", "ds:lt:")) for d in callback_datas(last_markup(session)))
+
+
 async def test_destination_registration_preview_confirm(app, dp, bot_session):
     bot, session = bot_session
     await _register_destination(app, dp, bot, session)
     preview = [t for t in texts_sent(session) if "پیش‌نمایش مقصد" in t]
     assert preview and "\u2066<code>-1001234567890</code>\u2069" in preview[0]
-    assert "ds:ok:0:1:a" in callback_datas(last_markup(session))
+    assert any(d.startswith("ds:lt:") for d in callback_datas(last_markup(session)))
     with app.db.tx() as s:
         assert s.scalar(select(Destination)) is None  # nothing persisted before confirmation
-    await dp.feed_update(bot, callback_update(ADMIN_1, "ds:ok:0:1:a"))
+    await _confirm_destination(dp, bot, session)
     view = app.destinations.list("a", 1).items[0]
     assert (view.chat_id, view.label, view.status) == (CHAT, "کانال تست", "active")
     # duplicate registration rejected
@@ -123,17 +140,17 @@ async def test_destination_registration_preview_confirm(app, dp, bot_session):
 async def test_insufficient_rights_rejected(app, dp, bot_session):
     bot, session = bot_session
     await _register_destination(app, dp, bot, session, bot_post=False)
-    assert "ds:ok:0:1:a" not in callback_datas(last_markup(session))
+    assert _no_register_controls(session)
     await dp.feed_update(bot, callback_update(ADMIN_1, "ds:ok:0:1:a"))
     assert app.destinations.list("a", 1).total == 0
     session.clear()
     await _register_destination(app, dp, bot, session, chat=-1009, sender_post=False)
-    assert "ds:ok:0:1:a" not in callback_datas(last_markup(session))
+    assert _no_register_controls(session)
     session.clear()
     install_chats(session, {-1008: (full_chat(-1008), plain_member())})
     app.sender.add(-1008)
     await _feed(dp, bot, callback_update(ADMIN_1, "ds:new:0:1:a"), message_update(ADMIN_1, "-1008"))
-    assert "ds:ok:0:1:a" not in callback_datas(last_markup(session))
+    assert _no_register_controls(session)
 
 
 async def test_private_chat_rejected(app, dp, bot_session):
@@ -149,7 +166,7 @@ async def test_many_to_many_assignment_with_confirmed_revocation(app, dp, bot_se
     a2 = app.admins.register(ADMIN_1, AUTHOR_2, "ب").id
     for chat in (CHAT, CHAT - 1):
         await _register_destination(app, dp, bot, session, chat=chat)
-        await dp.feed_update(bot, callback_update(ADMIN_1, "ds:ok:0:1:a"))
+        await _confirm_destination(dp, bot, session)
     d1, d2 = [d.id for d in app.destinations.list("a", 1).items]
     for d in (d1, d2):
         await dp.feed_update(bot, callback_update(ADMIN_1, f"as:t:{d}:{a1}:1:d"))
@@ -170,7 +187,7 @@ async def test_content_admin_never_sees_destination_data(app, dp, bot_session):
     bot, session = bot_session
     app.admins.register(ADMIN_1, AUTHOR, "الف")
     await _register_destination(app, dp, bot, session)
-    await dp.feed_update(bot, callback_update(ADMIN_1, "ds:ok:0:1:a"))
+    await _confirm_destination(dp, bot, session)
     session.clear()
     await dp.feed_update(bot, message_update(AUTHOR, "/start"))
     for t in texts_sent(session):
