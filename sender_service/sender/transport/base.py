@@ -57,6 +57,16 @@ class FloodWait(TransportError):
         self.seconds = max(1, int(seconds))
 
 
+class SlowModeWait(TransportError):
+    """SLOWMODE_WAIT: only this destination must wait; confirmed not sent. Never account-wide."""
+
+    code = "slow_mode"
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__("slow_mode", f"slow mode {seconds}s")
+        self.seconds = max(1, int(seconds))
+
+
 class NoSendError(TransportError):
     """Transient failure where the message was definitely not published (e.g. upload failed)."""
 
@@ -76,6 +86,8 @@ class AmbiguousError(TransportError):
 
 
 class SessionUnavailable(TransportError):
+    """The session is missing/unauthorized/revoked. Telegram did not execute the request."""
+
     code = "session_unavailable"
 
 

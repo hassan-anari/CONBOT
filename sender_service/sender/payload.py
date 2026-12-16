@@ -14,7 +14,7 @@ ENTITY_TYPES = ("bold", "italic", "underline", "strikethrough", "spoiler", "code
                 "cashtag", "bot_command", "phone_number", "bank_card")
 ATTRIBUTE_KEYS = {"duration": int, "width": int, "height": int, "supports_streaming": bool, "title": str,
                   "performer": str, "file_name": str, "mime_type": str, "length": int, "has_spoiler": bool,
-                  "emoji": str}
+                  "emoji": str, "sticker_set_name": str, "sticker_file_id": str}
 MAX_TEXT_UTF16 = 4096
 MAX_CAPTION_UTF16 = 2048  # Premium accounts; the worker also enforces 1024 without Premium.
 MAX_CAPTION_UTF16_NON_PREMIUM = 1024

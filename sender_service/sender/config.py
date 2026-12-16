@@ -41,6 +41,8 @@ class Settings:
     retry_max_seconds: float = 600.0
     account_check_interval_seconds: float = 300.0
     asset_retention_hours: int = 72
+    spool_max_total_bytes: int | None = None
+    premium_recheck_seconds: float = 10.0
     poll_interval_seconds: float = 1.0
     log_level: str = "INFO"
 
@@ -176,6 +178,8 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         retry_max_seconds=_float(env, "RETRY_MAX_SECONDS", 600.0),
         account_check_interval_seconds=_float(env, "ACCOUNT_CHECK_INTERVAL_SECONDS", 300.0),
         asset_retention_hours=_int(env, "ASSET_RETENTION_HOURS", 72, minimum=1) or 72,
+        spool_max_total_bytes=((_int(env, "SPOOL_MAX_TOTAL_MB", None, minimum=1) or 0) * 1024 * 1024) or None,
+        premium_recheck_seconds=_float(env, "PREMIUM_RECHECK_SECONDS", 10.0),
         poll_interval_seconds=_float(env, "WORKER_POLL_SECONDS", 1.0),
         log_level=env.get("LOG_LEVEL", "INFO").upper(),
     )

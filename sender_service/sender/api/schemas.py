@@ -45,8 +45,10 @@ JOB_BODY_SCHEMA = {
         "payload": {"type": "object", "required": ["messages"], "properties": {
             "messages": {"type": "array", "minItems": 1, "maxItems": 10, "items": MESSAGE_SCHEMA}}},
         "targets": {"type": "array", "items": {"type": "integer"}, "description": "Canonical chat ids"},
-        "due_at": {"type": "string", "format": "date-time", "description": "UTC; omitted = immediate"},
+        "due_at": {"type": "string", "format": "date-time", "description": "UTC; omitted = immediate. A due_at in the past is accepted and delivered as soon as possible (late delivery is recorded, never dropped)."},
         "correlation_id": {"type": "string", "maxLength": 128},
+        "hold": {"type": "boolean", "default": False,
+                 "description": "Accept durably but do not dispatch until POST /v1/jobs/{id}/release"},
     },
 }
 JOB_EXAMPLE = {
@@ -63,3 +65,6 @@ ACCOUNT_STATUS_SCHEMA = {"type": "object", "properties": {k: {"type": t} for k, 
     ("ready", "boolean"), ("connected", "boolean"), ("authorized", "boolean"), ("account_matches", "boolean"),
     ("premium", "boolean"), ("premium_ready", "boolean"), ("error", "string"), ("checked_at", "string"),
     ("flood_wait_until", "string"))}}
+RELEASE_BODY_SCHEMA = {"type": "object", "properties": {
+    "cancel_targets": {"type": "array", "items": {"type": "integer"},
+                       "description": "Targets cancelled atomically with the release (no longer authorized)"}}}

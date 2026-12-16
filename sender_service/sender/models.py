@@ -16,9 +16,12 @@ SENT = "sent"
 FAILED = "failed"
 CANCELLED = "cancelled"
 DELIVERY_UNKNOWN = "delivery_unknown"
+# Accepted durably but NOT dispatchable until the client releases it (authorization boundary).
+HELD = "held"
 
-TARGET_STATES = (QUEUED, SCHEDULED, SENDING, RETRY_WAIT, SENT, FAILED, CANCELLED, DELIVERY_UNKNOWN)
+TARGET_STATES = (HELD, QUEUED, SCHEDULED, SENDING, RETRY_WAIT, SENT, FAILED, CANCELLED, DELIVERY_UNKNOWN)
 PENDING_STATES = (QUEUED, SCHEDULED, RETRY_WAIT)
+CANCELLABLE_STATES = (HELD, *PENDING_STATES)
 TERMINAL_STATES = (SENT, FAILED, CANCELLED, DELIVERY_UNKNOWN)
 
 
@@ -51,6 +54,9 @@ class Job(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     cancel_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     has_custom_emoji: Mapped[bool] = mapped_column(Boolean, default=False)
+    # hold=True: targets stay HELD (never dispatched) until POST /v1/jobs/{id}/release.
+    hold: Mapped[bool] = mapped_column(Boolean, default=False)
+    released_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class JobAsset(Base):
@@ -93,6 +99,8 @@ class DeliveryAttempt(Base):
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # prepare (upload, nothing published) | dispatch (the request that may publish)
+    stage: Mapped[str | None] = mapped_column(String(16), nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     flood_wait_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -110,3 +118,14 @@ class AccountState(Base):
     last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     flood_wait_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class DestinationThrottle(Base):
+    """Per-destination wait (Telegram slow mode). Applies to every client targeting the chat; durable."""
+
+    __tablename__ = "destination_throttles"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    until: Mapped[datetime] = mapped_column(UTCDateTime)
+    reason: Mapped[str] = mapped_column(String(32), default="slow_mode")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -4,7 +4,7 @@ State is a JSON file so a separate test process can script behavior and read wha
 {
   "account": {"user_id": 1, "premium": true, "authorized": true},
   "chats": {"-1001": {"title": "...", "type": "channel", "is_admin": true, "can_post": true}},
-  "rules": [{"chat_id": -1001, "phase": "dispatch", "action": "flood|permanent|nosend|ambiguous|crash_after_send|hang", "seconds": 3, "times": 1, "code": "no_post_rights"}]
+  "rules": [{"chat_id": -1001, "phase": "dispatch", "action": "flood|slowmode|session|timeout|permanent|nosend|ambiguous|crash_after_send|hang", "seconds": 3, "times": 1, "code": "no_post_rights"}]
 }
 Sends are appended to ``<state>.sent.jsonl`` and fsynced before dispatch returns.
 """
@@ -25,6 +25,7 @@ from sender.transport.base import (
     OutgoingMessage,
     PermanentError,
     SessionUnavailable,
+    SlowModeWait,
 )
 
 DEFAULT_STATE = {"account": {"user_id": 777000111, "premium": True, "authorized": True}, "chats": {}, "rules": []}
@@ -124,6 +125,12 @@ class FakeTransport:
         action = rule["action"]
         if action == "flood":
             raise FloodWait(int(rule.get("seconds", 1)))
+        if action == "slowmode":
+            raise SlowModeWait(int(rule.get("seconds", 1)))
+        if action == "session":
+            raise SessionUnavailable(rule.get("code", "session_unavailable"))
+        if action == "timeout":
+            raise AmbiguousError("dispatch_timeout")
         if action == "permanent":
             raise PermanentError(rule.get("code", "no_post_rights"))
         if action == "nosend":

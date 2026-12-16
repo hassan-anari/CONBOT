@@ -20,9 +20,11 @@ from sender.config import ClientConfig, Settings
 from sender.db import iso, utcnow
 from sender.errors import ApiError
 from sender.models import (
+    CANCELLABLE_STATES,
     CANCELLED,
     DELIVERY_UNKNOWN,
     FAILED,
+    HELD,
     PENDING_STATES,
     QUEUED,
     RETRY_WAIT,
@@ -33,6 +35,7 @@ from sender.models import (
     AccountState,
     Asset,
     DeliveryAttempt,
+    DestinationThrottle,
     Job,
     JobAsset,
     JobTarget,
@@ -106,6 +109,13 @@ class SenderCore:
             used = s.scalar(select(func.coalesce(func.sum(Asset.size_bytes), 0)).where(
                 Asset.client_id == client.client_id, Asset.deleted_at.is_(None))) or 0
         remaining = client.storage_quota_bytes - int(used)
+        if self.settings.spool_max_total_bytes:
+            with self.sessions() as s:
+                total = s.scalar(select(func.coalesce(func.sum(Asset.size_bytes), 0)).where(
+                    Asset.deleted_at.is_(None))) or 0
+            if int(total) >= self.settings.spool_max_total_bytes:
+                raise ApiError(413, "quota_exceeded", "spool capacity exhausted")
+            remaining = min(remaining, self.settings.spool_max_total_bytes - int(total))
         if remaining <= 0:
             raise ApiError(413, "quota_exceeded", "client storage quota exhausted")
         limit = min(self.settings.max_asset_bytes, remaining)
@@ -134,8 +144,12 @@ class SenderCore:
     def create_job(self, client: ClientConfig, idempotency_key: str | None, body: Any) -> tuple[dict, bool]:
         if not idempotency_key or len(idempotency_key) > MAX_IDEMPOTENCY_KEY or not idempotency_key.isprintable():
             raise ApiError(400, "idempotency_key_required", "Idempotency-Key header is required (<=128 chars)")
-        if not isinstance(body, dict) or set(body) - {"payload", "targets", "due_at", "correlation_id"}:
-            raise ApiError(422, "validation_error", "body must contain payload, targets, due_at?, correlation_id?")
+        if not isinstance(body, dict) or set(body) - {"payload", "targets", "due_at", "correlation_id", "hold"}:
+            raise ApiError(422, "validation_error",
+                           "body must contain payload, targets, due_at?, correlation_id?, hold?")
+        hold = body.get("hold", False)
+        if not isinstance(hold, bool):
+            raise ApiError(422, "validation_error", "hold must be a boolean")
         payload = validate_payload(body.get("payload"))
         targets = body.get("targets")
         if not isinstance(targets, list) or not 1 <= len(targets) <= self.settings.max_targets_per_job:
@@ -151,7 +165,8 @@ class SenderCore:
             raise ApiError(422, "validation_error", "correlation_id must be a string (<=128)")
         request_hash = hashlib.sha256(_canonical({"payload": payload, "targets": targets,
                                                   "due_at": iso(due_at) if due_at else None,
-                                                  "correlation_id": correlation}).encode()).hexdigest()
+                                                  "correlation_id": correlation,
+                                                  **({"hold": True} if hold else {})}).encode()).hexdigest()
 
         existing = self._existing_job(client.client_id, idempotency_key, request_hash)
         if existing is not None:
@@ -176,15 +191,16 @@ class SenderCore:
                 scheduled = due_at is not None and due_at > now
                 job = Job(id=job_id, client_id=client.client_id, idempotency_key=idempotency_key,
                           request_hash=request_hash, payload_json=_canonical(payload), correlation_id=correlation,
-                          due_at=due_at, created_at=now, updated_at=now, has_custom_emoji=has_custom_emoji(payload))
+                          due_at=due_at, created_at=now, updated_at=now, has_custom_emoji=has_custom_emoji(payload),
+                          hold=hold)
                 s.add(job)
                 s.flush()
                 for asset_id in sorted(set(refs)):
                     s.add(JobAsset(job_id=job_id, asset_id=asset_id))
                 for chat_id in targets:
                     s.add(JobTarget(job_id=job_id, client_id=client.client_id, chat_id=chat_id,
-                                    state=SCHEDULED if scheduled else QUEUED,
-                                    next_attempt_at=due_at if scheduled else now,
+                                    state=HELD if hold else (SCHEDULED if scheduled else QUEUED),
+                                    next_attempt_at=None if hold else (due_at if scheduled else now),
                                     progress_json="[]", updated_at=now))
         except IntegrityError:
             existing = self._existing_job(client.client_id, idempotency_key, request_hash)
@@ -212,12 +228,16 @@ class SenderCore:
         with self.sessions() as s:
             return self._job_view(s, self._job(s, client, job_id))
 
-    def list_jobs(self, client: ClientConfig, page: int, per_page: int) -> dict:
+    def list_jobs(self, client: ClientConfig, page: int, per_page: int, idempotency_key: str | None = None) -> dict:
         if page < 1 or not 1 <= per_page <= 100:
             raise ApiError(422, "validation_error", "page >= 1 and 1 <= per_page <= 100")
+        where = [Job.client_id == client.client_id]
+        if idempotency_key is not None:
+            # Authenticated reconciliation: find the job a key created regardless of its body.
+            where.append(Job.idempotency_key == idempotency_key)
         with self.sessions() as s:
-            total = s.scalar(select(func.count()).select_from(Job).where(Job.client_id == client.client_id)) or 0
-            jobs = s.scalars(select(Job).where(Job.client_id == client.client_id)
+            total = s.scalar(select(func.count()).select_from(Job).where(*where)) or 0
+            jobs = s.scalars(select(Job).where(*where)
                              .order_by(Job.created_at.desc(), Job.id.desc())
                              .offset((page - 1) * per_page).limit(per_page)).all()
             return {"items": [self._job_view(s, j, include_attempts=False) for j in jobs],
@@ -247,7 +267,7 @@ class SenderCore:
             if include_attempts:
                 view["attempt_log"] = [{"number": a.number, "started_at": iso(a.started_at),
                                         "finished_at": iso(a.finished_at) if a.finished_at else None,
-                                        "outcome": a.outcome, "error_code": a.error_code,
+                                        "outcome": a.outcome, "stage": a.stage, "error_code": a.error_code,
                                         "flood_wait_seconds": a.flood_wait_seconds}
                                        for a in attempts.get(t.id, [])]
             views.append(view)
@@ -257,6 +277,7 @@ class SenderCore:
         return {"id": job.id, "correlation_id": job.correlation_id, "created_at": iso(job.created_at),
                 "updated_at": iso(job.updated_at), "due_at": iso(job.due_at) if job.due_at else None,
                 "cancel_requested_at": iso(job.cancel_requested_at) if job.cancel_requested_at else None,
+                "hold": bool(job.hold), "released_at": iso(job.released_at) if job.released_at else None,
                 "state": aggregate_state([t.state for t in targets]) if targets else "failed",
                 "counts": counts, "targets": views}
 
@@ -281,8 +302,9 @@ class SenderCore:
             else:
                 job.cancel_requested_at = job.cancel_requested_at or now
             for t in scope:
-                if t.state in PENDING_STATES:
-                    changed = s.execute(update(JobTarget).where(JobTarget.id == t.id, JobTarget.state.in_(PENDING_STATES))
+                if t.state in CANCELLABLE_STATES:
+                    changed = s.execute(update(JobTarget).where(JobTarget.id == t.id,
+                                                                JobTarget.state.in_(CANCELLABLE_STATES))
                                         .values(state=CANCELLED, cancelled_at=now, updated_at=now,
                                                 next_attempt_at=None)).rowcount
                     result["cancelled" if changed else "in_flight"].append(t.chat_id)
@@ -299,6 +321,56 @@ class SenderCore:
             job.updated_at = now
         view = self.get_job(client, job_id)
         return {"job": view, **result}
+
+    def release_job(self, client: ClientConfig, job_id: str, body: Any) -> dict:
+        """Authorization boundary for held jobs: atomically cancel ``cancel_targets`` and make the rest
+        dispatchable. Idempotent; a second call only applies further cancellations."""
+        cancel: list[int] = []
+        if body:
+            if not isinstance(body, dict) or set(body) - {"cancel_targets"}:
+                raise ApiError(422, "validation_error", "body may only contain 'cancel_targets'")
+            cancel = body.get("cancel_targets") or []
+            if not isinstance(cancel, list) or any(isinstance(t, bool) or not isinstance(t, int) for t in cancel):
+                raise ApiError(422, "validation_error", "cancel_targets must be a list of chat ids")
+        now = utcnow()
+        result: dict[str, list[int]] = {"cancelled": [], "released": [], "not_cancellable": []}
+        with self._tx() as s:
+            job = self._job(s, client, job_id)
+            targets = s.scalars(select(JobTarget).where(JobTarget.job_id == job.id).order_by(JobTarget.id)).all()
+            for t in targets:
+                if t.chat_id in cancel:
+                    if t.state in CANCELLABLE_STATES:
+                        t.state, t.cancelled_at, t.next_attempt_at, t.updated_at = CANCELLED, now, None, now
+                    if t.state == CANCELLED:
+                        result["cancelled"].append(t.chat_id)
+                    else:
+                        result["not_cancellable"].append(t.chat_id)
+                elif t.state == HELD:
+                    if job.cancel_requested_at is not None:
+                        t.state, t.cancelled_at, t.next_attempt_at = CANCELLED, now, None
+                    else:
+                        scheduled = job.due_at is not None and job.due_at > now
+                        t.state = SCHEDULED if scheduled else QUEUED
+                        t.next_attempt_at = job.due_at if scheduled else now
+                        result["released"].append(t.chat_id)
+                    t.updated_at = now
+            job.released_at = job.released_at or now
+            job.updated_at = now
+        return {"job": self.get_job(client, job_id), **result}
+
+    # ---- destination throttles (slow mode) ----------------------------------------------------
+    def set_destination_throttle(self, chat_id: int, until: datetime, reason: str = "slow_mode") -> None:
+        with self._tx() as s:
+            row = s.get(DestinationThrottle, chat_id)
+            if row is None:
+                s.add(DestinationThrottle(chat_id=chat_id, until=until, reason=reason, updated_at=utcnow()))
+            elif row.until < until:
+                row.until, row.reason, row.updated_at = until, reason, utcnow()
+
+    def throttled_chats(self, now: datetime) -> dict[int, datetime]:
+        with self.sessions() as s:
+            return {r.chat_id: r.until for r in s.scalars(select(DestinationThrottle)
+                                                          .where(DestinationThrottle.until > now))}
 
     # ---- account state -----------------------------------------------------------------------
     def save_account_state(self, **values: Any) -> None:
@@ -359,7 +431,9 @@ class SenderCore:
         with self.sessions() as s:
             rows = s.execute(select(JobTarget.id, JobTarget.client_id, JobTarget.chat_id)
                              .where(JobTarget.state.in_(PENDING_STATES),
-                                    or_(JobTarget.next_attempt_at.is_(None), JobTarget.next_attempt_at <= now))
+                                    or_(JobTarget.next_attempt_at.is_(None), JobTarget.next_attempt_at <= now),
+                                    JobTarget.chat_id.not_in(select(DestinationThrottle.chat_id)
+                                                             .where(DestinationThrottle.until > now)))
                              .order_by(JobTarget.next_attempt_at, JobTarget.id).limit(limit)).all()
         return [(r[0], r[1], r[2]) for r in rows]
 
@@ -409,7 +483,8 @@ class SenderCore:
 
     def finish(self, claimed: ClaimedTarget, *, state: str, outcome: str, error_code: str | None = None,
                error_message: str | None = None, next_attempt_at: datetime | None = None,
-               flood_wait: int | None = None, revert_dispatch_index: int | None = None) -> None:
+               flood_wait: int | None = None, revert_dispatch_index: int | None = None,
+               stage: str | None = None) -> None:
         now = utcnow()
         if revert_dispatch_index is not None:
             claimed.progress[revert_dispatch_index]["dispatched"] = False
@@ -430,6 +505,7 @@ class SenderCore:
             if attempt is not None:
                 attempt.finished_at, attempt.outcome = now, outcome
                 attempt.error_code, attempt.flood_wait_seconds = error_code, flood_wait
+                attempt.stage = stage
             job = s.get(Job, t.job_id)
             job.updated_at = now
 

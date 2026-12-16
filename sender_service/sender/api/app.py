@@ -22,6 +22,7 @@ from sender.api.schemas import (
     INSPECT_BODY_SCHEMA,
     JOB_BODY_SCHEMA,
     JOB_EXAMPLE,
+    RELEASE_BODY_SCHEMA,
 )
 from sender.config import ClientConfig, Settings
 from sender.db import create_db_engine, create_session_factory
@@ -193,8 +194,10 @@ def create_app(settings: Settings, transport: Transport | None = None, *, run_ba
 
     @app.get("/v1/jobs", tags=["jobs"], responses=ERROR_RESPONSES, summary="Paginated client-owned jobs")
     def list_jobs(page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
+                  idempotency_key: str | None = Query(None, max_length=128,
+                                                      description="Reconciliation: the job created with this key"),
                   client: ClientConfig = Depends(authenticate)) -> dict:
-        return core.list_jobs(client, page, per_page)
+        return core.list_jobs(client, page, per_page, idempotency_key)
 
     @app.get("/v1/jobs/{job_id}", tags=["jobs"], responses=ERROR_RESPONSES,
              summary="Aggregate and per-target state, attempts and Telegram message ids")
@@ -208,6 +211,15 @@ def create_app(settings: Settings, transport: Transport | None = None, *, run_ba
         raw = await request.body()
         body = await _json(request) if raw.strip() else None
         return await asyncio.to_thread(core.cancel_job, client, job_id, body)
+
+    @app.post("/v1/jobs/{job_id}/release", tags=["jobs"], responses=ERROR_RESPONSES,
+              summary="Release a held job for dispatch, atomically cancelling no-longer-authorized targets",
+              openapi_extra={"requestBody": {"required": False, "content": {"application/json": {
+                  "schema": RELEASE_BODY_SCHEMA}}}})
+    async def release_job(job_id: str, request: Request, client: ClientConfig = Depends(authenticate)) -> dict:
+        raw = await request.body()
+        body = await _json(request) if raw.strip() else None
+        return await asyncio.to_thread(core.release_job, client, job_id, body)
 
     return app
 
@@ -244,7 +256,11 @@ Generic, multi-client Telegram publication API (v1). Polling only; no webhooks.
   `unsupported_message_type`, `unsupported_entity`, `invalid_album`, `asset_not_found`,
   `checksum_mismatch`, `chat_not_found`, `private_chat_not_allowed` 422, `quota_exceeded`/`flood_wait`
   429, `account_not_ready` 503, `internal_error` 500.
-* **States** (per target): queued, scheduled, sending, retry_wait, sent, failed, cancelled,
+* **Hold / release** (optional): `hold: true` accepts the job durably with targets in `held`; nothing is
+  dispatched until `POST /v1/jobs/{id}/release`, which can atomically cancel targets the client no longer
+  authorizes. Release is idempotent. `GET /v1/jobs?idempotency_key=` finds the job a key created.
+* **Slow mode** is destination-specific (only that chat waits, for every client); FloodWait is account-wide.
+* **States** (per target): held, queued, scheduled, sending, retry_wait, sent, failed, cancelled,
   delivery_unknown. Aggregate adds `in_progress`, `partial` (some sent) and `mixed`.
 * **Delivery semantics**: at-most-once per message *attempt*; no exactly-once claim. Confirmed no-send
   failures are retried with bounded backoff; FloodWait is honored account-wide; ambiguous sends become
