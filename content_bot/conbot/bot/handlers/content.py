@@ -18,7 +18,7 @@ from conbot.bot.filters import ContentAdminOnly
 from conbot.bot.menus import back_home_row, pager_row, register_content_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import Compose
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, markup
+from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, empty, icon_html, icons, markup, titled
 from conbot.emoji import samples_html
 from conbot.errors import DomainError, StaleAction
 from conbot.formatting import copy_id, fa, h, tehran_datetime
@@ -39,15 +39,22 @@ router = Router(name="content")
 router.message.filter(ContentAdminOnly())
 router.callback_query.filter(ContentAdminOnly())
 
-register_content_admin_entry(10, lambda app: button(app.theme, texts.BTN_NEW_CONTENT, ContentCb(a="new").pack(),
-                                                    icon="new_content", style=PRIMARY))
-register_content_admin_entry(20, lambda app: button(app.theme, texts.BTN_MY_PENDING, ContentCb(a="l", n=0).pack(),
-                                                    icon="pending"))
-register_content_admin_entry(30, lambda app: button(app.theme, texts.BTN_MY_REVISION, ContentCb(a="l", n=1).pack(),
-                                                    icon="edit"))
-register_content_admin_entry(40, lambda app: button(app.theme, texts.BTN_MY_ACCEPTED, ContentCb(a="l", n=2).pack(),
-                                                    icon="done"))
+async def _menu_new(message, app, actor, state) -> None:
+    await start_compose(message, app, state)
+
+
+def _menu_list(n: int):
+    async def action(message, app, actor, state) -> None:
+        await show_own_list(message, app, actor, n, 1)
+    return action
+
+
+register_content_admin_entry(10, "new_content", texts.BTN_NEW_CONTENT, "new_content", _menu_new)
+register_content_admin_entry(20, "my_pending", texts.BTN_MY_PENDING, "pending", _menu_list(0))
+register_content_admin_entry(30, "my_revision", texts.BTN_MY_REVISION, "edit", _menu_list(1))
+register_content_admin_entry(40, "my_accepted", texts.BTN_MY_ACCEPTED, "done", _menu_list(2))
 LIST_CODES = {0: "p", 1: "r", 2: "a"}
+LIST_ICONS = {"p": "pending", "r": "edit", "a": "done"}
 
 
 def content_error(exc: Exception) -> str:
@@ -57,13 +64,31 @@ def content_error(exc: Exception) -> str:
 
 
 # ---- start / compose ---------------------------------------------------------------------------
-@router.callback_query(ContentCb.filter(F.a == "new"))
-async def new_content(callback: CallbackQuery, app, state: FSMContext) -> None:
+def _cancel_markup(app):
+    return markup([[button(app.theme, texts.BTN_CANCEL, Nav(to="cancel").pack(), icon="cancel", style=DANGER)]])
+
+
+async def start_compose(event, app, state: FSMContext) -> None:
+    """Enter the content creation workflow (the caller has already reset any previous interaction)."""
     await state.clear()
     await state.set_state(Compose.waiting_content)
+    await respond(event, texts.COMPOSE_ASK, _cancel_markup(app))
+
+
+async def owns(state: FSMContext, content_id: int) -> bool:
+    """S01/S02 stale-callback guard: a compose callback acts only on the draft of the CURRENT workflow, so an
+    old preview/pack/time button can never pull the user out of a newer workflow."""
+    data = await state.get_data()
+    return bool(data.get("content_id")) and int(data["content_id"]) == int(content_id)
+
+
+@router.callback_query(ContentCb.filter(F.a == "new"))
+async def new_content(callback: CallbackQuery, actor: Actor, app, state: FSMContext) -> None:
+    from conbot.bot.handlers.common import reset_workflow
+
+    await reset_workflow(app, actor, state)
     await callback.answer()
-    await respond(callback, texts.COMPOSE_ASK, markup([[button(app.theme, texts.BTN_CANCEL, Nav(to="cancel").pack(),
-                                                              icon="cancel", style=DANGER)]]))
+    await start_compose(callback, app, state)
 
 
 @router.message(F.media_group_id)
@@ -123,7 +148,7 @@ def pack_choice_view(app, content_id: int, revision_id: int, page: int = 1):
     chunk = packs[(page - 1) * per_page: page * per_page]
     lines = [f"{fa(i)}. {h(p.label)}\n{samples_html(app.packs.samples(p.id, 6))}"
              for i, p in enumerate(chunk, start=(page - 1) * per_page + 1)]
-    rows = [[button(app.theme, fa(i), ContentCb(a="pk", id=content_id, r=revision_id, n=p.id).pack(), style=PRIMARY)
+    rows = [[button(app.theme, fa(i), ContentCb(a="pk", id=content_id, r=revision_id, n=p.id).pack())
              for i, p in enumerate(chunk, start=(page - 1) * per_page + 1)]]
     rows.append(pager_row(app, lambda p: ContentCb(a="pl", id=content_id, r=revision_id, p=p).pack(), page, pages))
     rows.append([button(app.theme, texts.BTN_NO_CONVERSION, ContentCb(a="pk", id=content_id, r=revision_id, n=0).pack())])
@@ -139,7 +164,10 @@ async def show_pack_choice(event, app, content_id: int, revision_id: int, page: 
 
 
 @router.callback_query(ContentCb.filter(F.a == "pl"))
-async def pack_page(callback: CallbackQuery, callback_data: ContentCb, app) -> None:
+async def pack_page(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     await callback.answer()
     await show_pack_choice(callback, app, callback_data.id, callback_data.r, callback_data.p)
 
@@ -147,6 +175,9 @@ async def pack_page(callback: CallbackQuery, callback_data: ContentCb, app) -> N
 @router.callback_query(ContentCb.filter(F.a.in_({"pk"})))
 async def pack_chosen(callback: CallbackQuery, callback_data: ContentCb, bot: Bot, actor: Actor, app,
                       state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     try:
         final = app.content.set_pack(actor.content_admin_id, callback_data.id, callback_data.r,
                                      callback_data.n or None)
@@ -180,6 +211,9 @@ async def pack_chosen(callback: CallbackQuery, callback_data: ContentCb, bot: Bo
 
 @router.callback_query(ContentCb.filter(F.a == "cp"))
 async def change_pack(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     await callback.answer()
     await state.set_state(Compose.choosing_pack)
     await show_pack_choice(callback, app, callback_data.id, callback_data.r)
@@ -188,6 +222,9 @@ async def change_pack(callback: CallbackQuery, callback_data: ContentCb, app, st
 @router.callback_query(ContentCb.filter(F.a == "ed"))
 async def edit_content(callback: CallbackQuery, callback_data: ContentCb, actor: Actor, app,
                        state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     try:
         editable = app.content.can_edit(actor.content_admin_id, callback_data.id)
     except DomainError:
@@ -198,17 +235,21 @@ async def edit_content(callback: CallbackQuery, callback_data: ContentCb, actor:
     await callback.answer()
     await state.set_state(Compose.waiting_content)
     await state.update_data(content_id=callback_data.id)
-    await respond(callback, texts.COMPOSE_ASK)
+    await respond(callback, texts.COMPOSE_ASK, _cancel_markup(app))
 
 
 @router.callback_query(ContentCb.filter(F.a == "ab"))
 async def abandon(callback: CallbackQuery, callback_data: ContentCb, actor: Actor, app, state: FSMContext) -> None:
-    app.content.abandon(actor.content_admin_id, callback_data.id)
-    await state.clear()
-    await callback.answer(texts.ABANDONED)
-    from conbot.bot.menus import home_keyboard, home_text
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
+    from conbot.bot.handlers.common import reset_workflow
 
-    await respond(callback, texts.ABANDONED + "\n\n" + home_text(actor), home_keyboard(app, actor))
+    await reset_workflow(app, actor, state)
+    await callback.answer(texts.ABANDONED)
+    from conbot.bot.handlers.common import home_after
+
+    await home_after(callback, app, actor, texts.ABANDONED)
 
 
 # ---- time ----------------------------------------------------------------------------------------
@@ -222,6 +263,9 @@ def _time_keyboard(app, c: int, r: int, *, new_time: bool = False):
 
 @router.callback_query(Compose.previewing, ContentCb.filter(F.a == "ok"))
 async def preview_confirmed(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     await callback.answer()
     await state.set_state(Compose.choosing_time)
     await respond(callback, texts.TIME_CHOOSE, _time_keyboard(app, callback_data.id, callback_data.r))
@@ -234,7 +278,14 @@ def _date_example() -> str:
 
 
 @router.callback_query(ContentCb.filter(F.a.in_({"sch", "nt1"})))
-async def ask_date(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+async def ask_date(callback: CallbackQuery, callback_data: ContentCb, actor: Actor, app, state: FSMContext) -> None:
+    if callback_data.a == "sch" and not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
+    if callback_data.a == "nt1":  # late-approval new time: its own short interaction
+        from conbot.bot.handlers.common import reset_workflow
+
+        await reset_workflow(app, actor, state)
     await callback.answer()
     await state.set_state(Compose.waiting_date)
     await state.update_data(content_id=callback_data.id, revision_id=callback_data.r,
@@ -276,6 +327,9 @@ async def time_received(message: Message, app, state: FSMContext) -> None:
 
 @router.callback_query(ContentCb.filter(F.a == "now"))
 async def immediate_chosen(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     await callback.answer()
     await state.set_state(Compose.confirming)
     await state.update_data(due_at=None)
@@ -288,6 +342,9 @@ async def immediate_chosen(callback: CallbackQuery, callback_data: ContentCb, ap
 @router.callback_query(Compose.confirming, ContentCb.filter(F.a == "sub"))
 async def submit(callback: CallbackQuery, callback_data: ContentCb, bot: Bot, actor: Actor, app,
                  state: FSMContext) -> None:
+    if not await owns(state, callback_data.id):
+        await callback.answer(texts.STALE)
+        return
     data = await state.get_data()
     due = datetime.fromisoformat(data["due_at"]) if callback_data.n == 1 and data.get("due_at") else None
     kind = "scheduled" if callback_data.n == 1 else "immediate"
@@ -308,10 +365,12 @@ async def submit(callback: CallbackQuery, callback_data: ContentCb, bot: Bot, ac
         return
     await state.clear()
     await callback.answer()
+    next_rows = markup([[button(app.theme, texts.BTN_NEW_CONTENT, ContentCb(a="new").pack(), icon="new_content",
+                                style=PRIMARY)], back_home_row(app)])
     if outcome == C_APPROVED:
-        await respond(callback, texts.SUBMITTED_ACCEPTED, markup([back_home_row(app)]))
+        await respond(callback, f"{icon_html(app.theme, 'done')} {texts.SUBMITTED_ACCEPTED}", next_rows)
         return
-    await respond(callback, texts.SUBMITTED_REVIEW, markup([back_home_row(app)]))
+    await respond(callback, f"{icon_html(app.theme, 'done')} {texts.SUBMITTED_REVIEW}", next_rows)
     view = app.content.get(callback_data.id)
     if view.status == "pending_review":
         from conbot.bot.handlers.review import send_review_cards
@@ -369,11 +428,12 @@ async def start_revision(callback: CallbackQuery, callback_data: ContentCb, acto
         await callback.answer(texts.STALE)
         return
     await callback.answer()
-    await state.clear()
+    from conbot.bot.handlers.common import reset_workflow
+
+    await reset_workflow(app, actor, state)
     await state.set_state(Compose.waiting_content)
     await state.update_data(content_id=callback_data.id)
-    await respond(callback, texts.COMPOSE_ASK, markup([[button(app.theme, texts.BTN_CANCEL, Nav(to="cancel").pack(),
-                                                              icon="cancel", style=DANGER)]]))
+    await respond(callback, texts.COMPOSE_ASK, _cancel_markup(app))
 
 
 # ---- own lists ----------------------------------------------------------------------------------
@@ -385,18 +445,22 @@ def _when(view) -> str:
 
 @router.callback_query(ContentCb.filter(F.a == "l"))
 async def own_list(callback: CallbackQuery, callback_data: ContentCb, actor: Actor, app) -> None:
-    code = LIST_CODES.get(callback_data.n, "p")
-    result = app.content.author_list(actor.content_admin_id, code, callback_data.p)
+    await callback.answer()
+    await show_own_list(callback, app, actor, callback_data.n, callback_data.p)
+
+
+async def show_own_list(event, app, actor: Actor, n: int, page: int) -> None:
+    code = LIST_CODES.get(n, "p")
+    result = app.content.author_list(actor.content_admin_id, code, page)
     rows = [[button(app.theme, fa(texts.CONTENT_ITEM.format(id=v.id, rev=v.revision_number or 1,
                                                             status=texts.AUTHOR_STATUS.get(v.author_status, ""))),
                     ContentCb(a="v", id=v.id).pack())] for v in result.items]
-    rows.append(pager_row(app, lambda p: ContentCb(a="l", n=callback_data.n, p=p).pack(), result.page, result.pages))
+    rows.append(pager_row(app, lambda p: ContentCb(a="l", n=n, p=p).pack(), result.page, result.pages))
     rows.append(back_home_row(app))
-    body = f"<b>{texts.LIST_TITLES[code]}</b>"
+    body = titled(app.theme, LIST_ICONS[code], texts.LIST_TITLES[code])
     if not result.items:
-        body += "\n" + texts.EMPTY_LIST
-    await callback.answer()
-    await respond(callback, body, markup(rows))
+        body += "\n" + empty(app)
+    await respond(event, body, markup(rows))
 
 
 @router.callback_query(ContentCb.filter(F.a == "v"))
@@ -408,7 +472,8 @@ async def own_view(callback: CallbackQuery, callback_data: ContentCb, actor: Act
         return
     await callback.answer()
     body = texts.CONTENT_DETAIL.format(id=fa(v.id), rev=fa(v.revision_number or 1),
-                                       status=texts.AUTHOR_STATUS.get(v.author_status, ""), when=_when(v))
+                                       status=texts.AUTHOR_STATUS.get(v.author_status, ""), when=_when(v),
+                                       **icons(app))
     rows = []
     if v.author_status == "revision_required":
         if v.reject_reason:

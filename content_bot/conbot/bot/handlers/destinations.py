@@ -12,7 +12,7 @@ from conbot.bot.handlers.admin_management import error_text, filter_row
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import DestReg
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, markup
+from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, icon_html, icons, markup
 from conbot.errors import DomainError
 from conbot.formatting import copy_id, fa, h
 from conbot.models import DEST_ACTIVE, DEST_ARCHIVED, DEST_INACTIVE
@@ -23,8 +23,11 @@ router = Router(name="destinations")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
 
-register_main_admin_entry(20, lambda app: button(app.theme, texts.BTN_DESTINATIONS, DestCb(a="l").pack(),
-                                                 icon="destinations", style=PRIMARY))
+async def _menu(message, app, actor, state) -> None:
+    await show_list(message, app)
+
+
+register_main_admin_entry(10, "destinations", texts.BTN_DESTINATIONS, "destinations", _menu)
 
 
 def _rights(is_admin: bool, can_post: bool, error: str | None = None) -> str:
@@ -57,9 +60,13 @@ async def show_list(event, app, f: str = "a", page: int = 1) -> None:
 
 async def show_destination(event, app, destination_id: int, note: str | None = None, f: str = "a", p: int = 1) -> None:
     v = app.destinations.get(destination_id)
-    body = texts.DEST_VIEW.format(label=h(v.label), title=h(v.title), type=texts.CHAT_TYPE_LABELS.get(v.chat_type, ""),
-                                  chat_id=copy_id(v.chat_id), status=texts.STATUS_LABELS[v.status],
-                                  count=fa(v.admin_count))
+    # U08: one coherent detail card; the internal label is shown only when it differs from the title.
+    ic = icons(app)
+    label_line = "" if v.label == v.title else texts.DEST_LABEL_LINE.format(label=h(v.label), **ic)
+    body = texts.DEST_VIEW.format(label_line=label_line, title=h(v.title),
+                                  type=texts.CHAT_TYPE_LABELS.get(v.chat_type, ""), chat_id=copy_id(v.chat_id),
+                                  status=texts.STATUS_LABELS[v.status], count=fa(v.admin_count), **ic,
+                                  status_icon=icon_html(app.theme, "on" if v.status == DEST_ACTIVE else "off"))
     if note:
         body = f"{note}\n\n{body}"
     rows = []
@@ -70,11 +77,11 @@ async def show_destination(event, app, destination_id: int, note: str | None = N
             rows.append([button(app.theme, texts.BTN_ACTIVATE, DestCb(a="st", id=v.id, f="a").pack(), icon="on",
                                 style=SUCCESS)])
         rows.append([button(app.theme, texts.BTN_ASSIGN_ADMINS, AssignCb(a="dst", d=v.id, o="d").pack(), icon="admins",
-                            style=PRIMARY)])
+                            )])
         rows.append([button(app.theme, texts.BTN_RENAME, DestCb(a="rn", id=v.id).pack(), icon="edit"),
                      button(app.theme, texts.BTN_REVERIFY, DestCb(a="rv", id=v.id).pack(), icon="refresh")])
         rows.append([button(app.theme, texts.BTN_ARCHIVE, DestCb(a="ar", id=v.id).pack(), icon="archive", style=DANGER)])
-    rows.append([button(app.theme, texts.BTN_BACK, DestCb(a="l", f=f, p=p).pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, DestCb(a="l", f=f, p=p).pack(), icon="back")])
     await respond(event, body, markup(rows))
 
 
@@ -179,7 +186,7 @@ async def archive_request(callback: CallbackQuery, callback_data: DestCb, app) -
     await callback.answer()
     await respond(callback, texts.ARCHIVE_CONFIRM, markup([[
         button(app.theme, texts.BTN_ARCHIVE, DestCb(a="ary", id=callback_data.id).pack(), icon="archive", style=DANGER),
-        button(app.theme, texts.BTN_CANCEL, DestCb(a="v", id=callback_data.id).pack(), icon="back", style=PRIMARY)]]))
+        button(app.theme, texts.BTN_CANCEL, DestCb(a="v", id=callback_data.id).pack(), icon="back")]]))
 
 
 @router.callback_query(DestCb.filter(F.a == "ary"))

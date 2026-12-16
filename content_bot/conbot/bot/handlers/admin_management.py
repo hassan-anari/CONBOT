@@ -11,7 +11,7 @@ from conbot.bot.filters import MainAdminOnly
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import AdminReg
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, markup
+from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, icon_html, icons, markup
 from conbot.errors import DomainError
 from conbot.formatting import copy_id, fa, h
 from conbot.models import (
@@ -28,8 +28,11 @@ router = Router(name="admin_management")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
 
-register_main_admin_entry(30, lambda app: button(app.theme, texts.BTN_ADMINS, AdminCb(a="l").pack(),
-                                                 icon="admins", style=PRIMARY))
+async def _menu(message, app, actor, state) -> None:
+    await show_list(message, app)
+
+
+register_main_admin_entry(30, "admins", texts.BTN_ADMINS, "admins", _menu)
 
 
 def error_text(exc: DomainError) -> str:
@@ -60,7 +63,8 @@ async def show_admin(event, app, admin_id: int, f: str = "a", p: int = 1, note: 
     v = app.admins.get(admin_id)
     body = texts.ADMIN_VIEW.format(name=h(v.display_name), uid=copy_id(v.telegram_user_id),
                                    status=texts.STATUS_LABELS[v.status], mode=texts.MODE_LABELS[v.mode],
-                                   count=fa(v.destination_count))
+                                   count=fa(v.destination_count), **icons(app),
+                                   status_icon=icon_html(app.theme, "on" if v.status == ADMIN_ACTIVE else "off"))
     if note:
         body = f"{note}\n\n{body}"
     rows = []
@@ -75,9 +79,9 @@ async def show_admin(event, app, admin_id: int, f: str = "a", p: int = 1, note: 
         rows.append([button(app.theme, label, AdminCb(a="md", id=v.id, f="f" if other == MODE_FAST_FORWARD else "r").pack(),
                             icon="settings")])
         rows.append([button(app.theme, texts.BTN_ASSIGN_DESTS, AssignCb(a="adm", c=v.id, o="c").pack(),
-                            icon="destinations", style=PRIMARY)])
+                            icon="destinations")])
         rows.append([button(app.theme, texts.BTN_ARCHIVE, AdminCb(a="ar", id=v.id).pack(), icon="archive", style=DANGER)])
-    rows.append([button(app.theme, texts.BTN_BACK, AdminCb(a="l", f=f, p=p).pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, AdminCb(a="l", f=f, p=p).pack(), icon="back")])
     await respond(event, body, markup(rows))
 
 
@@ -153,7 +157,7 @@ async def archive_request(callback: CallbackQuery, callback_data: AdminCb, app) 
     await callback.answer()
     await respond(callback, texts.ARCHIVE_CONFIRM, markup([[
         button(app.theme, texts.BTN_ARCHIVE, AdminCb(a="ary", id=callback_data.id).pack(), icon="archive", style=DANGER),
-        button(app.theme, texts.BTN_CANCEL, AdminCb(a="v", id=callback_data.id).pack(), icon="back", style=PRIMARY)]]))
+        button(app.theme, texts.BTN_CANCEL, AdminCb(a="v", id=callback_data.id).pack(), icon="back")]]))
 
 
 @router.callback_query(AdminCb.filter(F.a == "ary"))
@@ -191,7 +195,7 @@ async def show_assign_for_admin(event, app, admin_id: int, page: int = 1) -> Non
                     icon="confirm" if item.id in assigned else None,
                     style=SUCCESS if item.id in assigned else None)] for item in result.items]
     rows.append(pager_row(app, lambda p: AssignCb(a="adm", c=admin_id, p=p, o="c").pack(), result.page, result.pages))
-    rows.append([button(app.theme, texts.BTN_BACK, AdminCb(a="v", id=admin_id).pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, AdminCb(a="v", id=admin_id).pack(), icon="back")])
     body = texts.ASSIGN_TITLE_ADMIN.format(name=h(admin.display_name))
     if not result.items:
         body += "\n" + texts.EMPTY_LIST
@@ -208,7 +212,7 @@ async def show_assign_for_destination(event, app, destination_id: int, page: int
     rows.append(pager_row(app, lambda p: AssignCb(a="dst", d=destination_id, p=p, o="d").pack(), result.page, result.pages))
     from conbot.bot.cb import DestCb
 
-    rows.append([button(app.theme, texts.BTN_BACK, DestCb(a="v", id=destination_id).pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, DestCb(a="v", id=destination_id).pack(), icon="back")])
     body = texts.ASSIGN_TITLE_DEST.format(label=h(dest.label))
     if not result.items:
         body += "\n" + texts.EMPTY_LIST
@@ -249,7 +253,7 @@ async def toggle_assignment(callback: CallbackQuery, callback_data: AssignCb, ac
                         p=callback_data.p, o=callback_data.o)
         await respond(callback, texts.UNASSIGN_CONFIRM, markup([[
             button(app.theme, texts.BTN_CONFIRM, confirm.pack(), icon="delete", style=DANGER),
-            button(app.theme, texts.BTN_CANCEL, back.pack(), icon="back", style=PRIMARY)]]))
+            button(app.theme, texts.BTN_CANCEL, back.pack(), icon="back")]]))
         return
     try:
         app.destinations.assign(actor.telegram_user_id, callback_data.d, callback_data.c)

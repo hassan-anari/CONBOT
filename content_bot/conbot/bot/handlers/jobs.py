@@ -9,7 +9,7 @@ from conbot.bot.cb import JobCb
 from conbot.bot.filters import MainAdminOnly
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
-from conbot.bot.ui import DANGER, PRIMARY, button, markup
+from conbot.bot.ui import DANGER, button, empty, icons, markup, titled
 from conbot.errors import DomainError
 from conbot.formatting import copy_id, fa, h, tehran_datetime
 from conbot.payload import send_payload
@@ -19,26 +19,34 @@ router = Router(name="jobs")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
 
-register_main_admin_entry(50, lambda app: button(app.theme, texts.BTN_CURRENT_JOBS, JobCb(a="cur").pack(),
-                                                 icon="jobs", style=PRIMARY))
-register_main_admin_entry(60, lambda app: button(app.theme, texts.BTN_HISTORY, JobCb(a="his").pack(), icon="history"))
+async def _menu_current(message, app, actor, state) -> None:
+    await _list(message, app, "cur", 1)
 
 
-async def _list(callback: CallbackQuery, app, kind: str, page: int) -> None:
+async def _menu_history(message, app, actor, state) -> None:
+    await _list(message, app, "his", 1)
+
+
+register_main_admin_entry(50, "jobs", texts.BTN_CURRENT_JOBS, "jobs", _menu_current)
+register_main_admin_entry(60, "history", texts.BTN_HISTORY, "history", _menu_history)
+
+
+async def _list(event, app, kind: str, page: int) -> None:
     result = app.jobs.current(page) if kind == "cur" else app.jobs.history(page)
     rows = [[button(app.theme, fa(f"#{v.id} — {v.author_name} — {texts.ADMIN_STATUS.get(v.status, v.status)}"),
                     JobCb(a="v", id=v.id, f="c" if kind == "cur" else "h").pack())] for v in result.items]
     rows.append(pager_row(app, lambda p: JobCb(a=kind, p=p).pack(), result.page, result.pages))
     rows.append(back_home_row(app))
-    title = texts.JOBS_CURRENT_TITLE if kind == "cur" else texts.JOBS_HISTORY_TITLE
-    body = title + ("\n" + texts.EMPTY_LIST if not result.items else "")
+    title = (titled(app.theme, "jobs", texts.JOBS_CURRENT_TITLE_PLAIN) if kind == "cur"
+             else titled(app.theme, "history", texts.JOBS_HISTORY_TITLE_PLAIN))
+    body = title + ("\n" + empty(app) if not result.items else "")
     body += "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages))
-    await callback.answer()
-    await respond(callback, body, markup(rows))
+    await respond(event, body, markup(rows))
 
 
 @router.callback_query(JobCb.filter(F.a.in_({"cur", "his"})))
 async def list_jobs(callback: CallbackQuery, callback_data: JobCb, app) -> None:
+    await callback.answer()
     await _list(callback, app, callback_data.a, callback_data.p)
 
 
@@ -47,7 +55,7 @@ def detail_text(app, content_id: int) -> str:
     when = tehran_datetime(v.due_at) if v.schedule_kind == "scheduled" and v.due_at else texts.WHEN_IMMEDIATE
     body = texts.JOB_DETAIL.format(id=fa(v.id), author=h(v.author_name), rev=fa(v.revision_number or 1),
                                    mode=texts.MODE_LABELS.get(v.mode, v.mode),
-                                   status=texts.ADMIN_STATUS.get(v.status, v.status), when=when)
+                                   status=texts.ADMIN_STATUS.get(v.status, v.status), when=when, **icons(app))
     for handoff in app.handoff.handoffs_for_content(content_id):
         sender = ""
         if handoff["sender_state"]:
@@ -80,7 +88,7 @@ async def job_detail(callback: CallbackQuery, callback_data: JobCb, app) -> None
         rows.append([button(app.theme, texts.BTN_SILENT_CANCEL, JobCb(a="cx", id=callback_data.id).pack(),
                             icon="cancel", style=DANGER)])
     back = "cur" if callback_data.f == "c" else "his"
-    rows.append([button(app.theme, texts.BTN_BACK, JobCb(a=back).pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, JobCb(a=back).pack(), icon="back")])
     await callback.answer()
     await respond(callback, body, markup(rows))
 
@@ -99,7 +107,7 @@ async def cancel_request(callback: CallbackQuery, callback_data: JobCb, app) -> 
     await respond(callback, texts.CANCEL_CONFIRM, markup([[
         button(app.theme, texts.BTN_SILENT_CANCEL, JobCb(a="cxy", id=callback_data.id).pack(), icon="cancel",
                style=DANGER),
-        button(app.theme, texts.BTN_BACK, JobCb(a="v", id=callback_data.id).pack(), icon="back", style=PRIMARY)]]))
+        button(app.theme, texts.BTN_BACK, JobCb(a="v", id=callback_data.id).pack(), icon="back")]]))
 
 
 @router.callback_query(JobCb.filter(F.a == "cxy"))
