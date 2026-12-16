@@ -126,14 +126,29 @@ class DestinationService:
         with self.db.tx() as s:
             return s.scalar(select(Destination.id).where(Destination.chat_id == chat_id)) is not None
 
-    def register(self, actor: int, inspection: Inspection) -> DestinationView:
+    @staticmethod
+    def clean_label(label: str | None) -> str:
+        """The destination label rule (registration and rename): whitespace-normalised, 1..64 characters."""
+        label = " ".join((label or "").split())
+        if not 1 <= len(label) <= 64:
+            raise DomainError("invalid_label")
+        return label
+
+    @staticmethod
+    def default_label(inspection: Inspection) -> str:
+        return (inspection.title or str(inspection.chat_id))[:128]
+
+    def register(self, actor: int, inspection: Inspection, label: str | None = None) -> DestinationView:
+        """``label`` None -> the Telegram title (previous behaviour); otherwise validated by ``clean_label``.
+        Posting rights and duplicates are re-checked here at confirmation time."""
+        final_label = self.default_label(inspection) if label is None else self.clean_label(label)
         if not inspection.usable:
             raise DomainError("insufficient_rights")
         with self.db.tx() as s:
             if s.scalar(select(Destination.id).where(Destination.chat_id == inspection.chat_id)):
                 raise Conflict("duplicate_destination")
             row = Destination(chat_id=inspection.chat_id, title=inspection.title[:255], chat_type=inspection.chat_type,
-                              label=(inspection.title or str(inspection.chat_id))[:128], status=DEST_ACTIVE,
+                              label=final_label, status=DEST_ACTIVE,
                               has_avatar=bool(inspection.photo_file_id), bot_can_post=True, sender_can_post=True,
                               verified_at=utcnow(), created_by=actor)
             s.add(row)
@@ -175,9 +190,7 @@ class DestinationService:
             return Page(tuple(self._view(s, r) for r in rows), page, total)
 
     def rename(self, actor: int, destination_id: int, label: str) -> DestinationView:
-        label = " ".join((label or "").split())
-        if not 1 <= len(label) <= 64:
-            raise DomainError("invalid_label")
+        label = self.clean_label(label)
         with self.db.tx() as s:
             row = s.get(Destination, destination_id)
             if row is None or row.status == DEST_ARCHIVED:

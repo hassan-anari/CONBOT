@@ -1,5 +1,7 @@
 """Persian UI copy (concise, RTL). Keep neutral wording toward content admins."""
 
+from conbot.config import DEFAULT_UI_EMOJI_PACK
+
 NO_ACCESS = "این ربات خصوصی است."
 TEMPORARY_ERROR = "خطای موقت رخ داد. لطفاً دوباره تلاش کنید."
 ALREADY_HANDLED = "این مورد قبلاً رسیدگی شده است."
@@ -74,12 +76,22 @@ DESTS_TITLE = "<b>مقصدها</b> — {filter}"
 DEST_ASK_CHAT = ("شناسه کانال/گروه (مثل <code>-1001234567890</code>) یا @username را بفرستید.\n"
                  "ربات و حساب ارسال‌کننده هر دو باید مدیر با دسترسی ارسال باشند.")
 DEST_INSPECTING = "در حال بررسی دسترسی‌ها…"
-DEST_PREVIEW = ("<b>پیش‌نمایش مقصد</b>\nعنوان: {title}\nنوع: {type}\nشناسه: {chat_id}\n"
-                "ربات: {bot}\nحساب ارسال‌کننده: {sender}")
-RIGHT_OK = "مدیر با دسترسی ارسال ✅"
-RIGHT_ADMIN_NO_POST = "مدیر است اما دسترسی ارسال ندارد ❌"
-RIGHT_NONE = "دسترسی کافی ندارد ❌"
-RIGHT_UNKNOWN = "قابل بررسی نیست ❌"
+# DELTA-03: every line carries its semantic icon from the active Bot UI pack; rights states carry exactly one
+# status icon (no ordinary emoji is baked into the RIGHT_* copy).
+DEST_PREVIEW = ("{i_destinations} <b>پیش‌نمایش مقصد</b>\n\n{label_line}{i_info} عنوان تلگرام: {title}\n"
+                "{i_type} نوع: {type}\n{i_id} شناسه: {chat_id}\n\n{i_settings} دسترسی‌ها\n"
+                "{bot_icon} ربات: {bot}\n{sender_icon} حساب ارسال‌کننده: {sender}")
+DEST_PREVIEW_LABEL_LINE = "{i_label} برچسب داخلی: {label}\n"
+RIGHT_OK = "مدیر با دسترسی ارسال"
+RIGHT_ADMIN_NO_POST = "مدیر است اما دسترسی ارسال ندارد"
+RIGHT_NONE = "دسترسی کافی ندارد"
+RIGHT_UNKNOWN = "قابل بررسی نیست"
+RIGHT_ICONS = {"ok": "on", "fail": "off", "unknown": "warning"}
+DEST_ASK_REG_LABEL = ("برچسب داخلی این مقصد را بفرستید (حداکثر ۶۴ نویسه؛ فقط داخل CONBOT نمایش داده می‌شود و عنوان "
+                      "کانال/گروه تغییر نمی‌کند)، یا از عنوان اصلی تلگرام استفاده کنید.")
+BTN_USE_TITLE = "استفاده از عنوان اصلی"
+BTN_CHANGE_LABEL = "تغییر برچسب"
+BTN_CONFIRM_REGISTER = "تأیید و ثبت"
 DEST_CREATED = "مقصد ثبت شد. اکنون مدیران محتوا را تخصیص دهید."
 DEST_VIEW = ("{i_destinations} <b>اطلاعات مقصد</b>\n\n{label_line}{i_label} عنوان: {title}\n{i_type} نوع: {type}\n"
              "{i_id} شناسه: {chat_id}\n{status_icon} وضعیت: {status}\n{i_admins} مدیران تخصیص‌یافته: {count}")
@@ -162,7 +174,7 @@ BUILDER_CREATING = "در حال ساخت پک در تلگرام…"
 BUILDER_CREATED = "پک ساخته، بررسی و ثبت شد:\n{link}"
 BUILDER_FAILED = "ساخت پک ناموفق بود ({code}). می‌توانید با خیال راحت دوباره تلاش کنید."
 
-UI_ASK_LINK = ("لینک پک ایموجی جدید برای آیکون‌های ربات را بفرستید.\nپیش‌فرض: https://t.me/addemoji/tgmacicons")
+UI_ASK_LINK = ("لینک پک ایموجی جدید برای آیکون‌های ربات را بفرستید.\nپیش‌فرض: " + DEFAULT_UI_EMOJI_PACK)
 UI_PREVIEW = "<b>پیش‌نمایش آیکون‌ها</b> ({count} آیکون)\n{lines}\n\nپک فعلی تا تأیید تغییر نمی‌کند."
 UI_APPLIED = "پک آیکون ربات فعال شد."
 UI_RESET_DONE = "پک آیکون ربات به پیش‌فرض بازگشت."

@@ -11,7 +11,7 @@ from conbot.bot.filters import MainAdminOnly
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import AdminReg
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, icon_html, icons, markup
+from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, empty, icon_html, icons, markup, notice
 from conbot.errors import DomainError
 from conbot.formatting import copy_id, fa, h
 from conbot.models import (
@@ -35,13 +35,17 @@ async def _menu(message, app, actor, state) -> None:
 register_main_admin_entry(30, "admins", texts.BTN_ADMINS, "admins", _menu)
 
 
-def error_text(exc: DomainError) -> str:
-    return texts.ERRORS.get(exc.code, texts.TEMPORARY_ERROR)
+def error_text(exc: DomainError, app=None) -> str:
+    """Error copy; message bodies pass ``app`` to lead with the warning icon (callback toasts stay plain)."""
+    text = texts.ERRORS.get(exc.code, texts.TEMPORARY_ERROR)
+    return notice(app, "warning", text) if app is not None else text
 
 
-def filter_row(app, make, current: str):
+def filter_row(app, make, current: str | None = None, options: dict[str, str] | None = None):
+    """Ordinary list filters are navigation: default appearance, no bullet/selected style for the current
+    filter (the message heading names it). Genuine multi-select controls use ``select_button`` instead."""
     return [button(app.theme, label, make(code), style=None)
-            for code, label in texts.FILTER_LABELS.items()]
+            for code, label in (options or texts.FILTER_LABELS).items()]
 
 
 async def show_list(event, app, f: str = "a", page: int = 1) -> None:
@@ -50,7 +54,7 @@ async def show_list(event, app, f: str = "a", page: int = 1) -> None:
             for item in result.items]
     body = texts.ADMINS_TITLE.format(filter=texts.FILTER_LABELS.get(f, ""))
     if not result.items:
-        body += "\n" + texts.EMPTY_LIST
+        body += "\n" + empty(app)
     body += "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages))
     rows.append(filter_row(app, lambda code: AdminCb(a="l", f=code).pack(), f))
     rows.append(pager_row(app, lambda p: AdminCb(a="l", f=f, p=p).pack(), result.page, result.pages))
@@ -98,14 +102,14 @@ async def view_admin(callback: CallbackQuery, callback_data: AdminCb, app) -> No
         await callback.answer()
         await show_admin(callback, app, callback_data.id, callback_data.f, callback_data.p)
     except DomainError as exc:
-        await respond(callback, error_text(exc), markup([back_home_row(app)]))
+        await respond(callback, error_text(exc, app), markup([back_home_row(app)]))
 
 
 @router.callback_query(AdminCb.filter(F.a == "new"))
 async def new_admin(callback: CallbackQuery, app, state: FSMContext) -> None:
     await state.set_state(AdminReg.waiting_id)
     await callback.answer()
-    await respond(callback, texts.ADMIN_ASK_ID, markup([[button(app.theme, texts.BTN_CANCEL, Nav(to="cancel").pack(),
+    await respond(callback, notice(app, "user", texts.ADMIN_ASK_ID), markup([[button(app.theme, texts.BTN_CANCEL, Nav(to="cancel").pack(),
                                                                icon="cancel", style=DANGER)]]))
 
 
@@ -116,11 +120,11 @@ async def admin_id_received(message: Message, app, state: FSMContext) -> None:
         if uid in app.settings.main_admin_ids:
             raise DomainError("is_main_admin")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     await state.update_data(new_admin_id=uid)
     await state.set_state(AdminReg.waiting_name)
-    await message.answer(texts.ADMIN_ASK_NAME)
+    await message.answer(notice(app, "label", texts.ADMIN_ASK_NAME))
 
 
 @router.message(AdminReg.waiting_name)
@@ -129,12 +133,12 @@ async def admin_name_received(message: Message, actor: Actor, app, state: FSMCon
     try:
         view = app.admins.register(actor.telegram_user_id, int(data["new_admin_id"]), message.text or "")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         if exc.code != "invalid_name":
             await state.clear()
         return
     await state.clear()
-    await show_admin(message, app, view.id, note=texts.ADMIN_CREATED)
+    await show_admin(message, app, view.id, note=notice(app, "done", texts.ADMIN_CREATED))
 
 
 @router.callback_query(AdminCb.filter(F.a == "st"))
@@ -155,7 +159,7 @@ async def set_status(callback: CallbackQuery, callback_data: AdminCb, actor: Act
 @router.callback_query(AdminCb.filter(F.a == "ar"))
 async def archive_request(callback: CallbackQuery, callback_data: AdminCb, app) -> None:
     await callback.answer()
-    await respond(callback, texts.ARCHIVE_CONFIRM, markup([[
+    await respond(callback, notice(app, "warning", texts.ARCHIVE_CONFIRM), markup([[
         button(app.theme, texts.BTN_ARCHIVE, AdminCb(a="ary", id=callback_data.id).pack(), icon="archive", style=DANGER),
         button(app.theme, texts.BTN_CANCEL, AdminCb(a="v", id=callback_data.id).pack(), icon="back")]]))
 
@@ -198,7 +202,7 @@ async def show_assign_for_admin(event, app, admin_id: int, page: int = 1) -> Non
     rows.append([button(app.theme, texts.BTN_BACK, AdminCb(a="v", id=admin_id).pack(), icon="back")])
     body = texts.ASSIGN_TITLE_ADMIN.format(name=h(admin.display_name))
     if not result.items:
-        body += "\n" + texts.EMPTY_LIST
+        body += "\n" + empty(app)
     await respond(event, body + "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages)), markup(rows))
 
 
@@ -215,7 +219,7 @@ async def show_assign_for_destination(event, app, destination_id: int, page: int
     rows.append([button(app.theme, texts.BTN_BACK, DestCb(a="v", id=destination_id).pack(), icon="back")])
     body = texts.ASSIGN_TITLE_DEST.format(label=h(dest.label))
     if not result.items:
-        body += "\n" + texts.EMPTY_LIST
+        body += "\n" + empty(app)
     await respond(event, body + "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages)), markup(rows))
 
 
@@ -232,7 +236,7 @@ async def assign_for_admin(callback: CallbackQuery, callback_data: AssignCb, app
     try:
         await show_assign_for_admin(callback, app, callback_data.c, callback_data.p)
     except DomainError as exc:
-        await respond(callback, error_text(exc), markup([back_home_row(app)]))
+        await respond(callback, error_text(exc, app), markup([back_home_row(app)]))
 
 
 @router.callback_query(AssignCb.filter(F.a == "dst"))
@@ -241,7 +245,7 @@ async def assign_for_destination(callback: CallbackQuery, callback_data: AssignC
     try:
         await show_assign_for_destination(callback, app, callback_data.d, callback_data.p)
     except DomainError as exc:
-        await respond(callback, error_text(exc), markup([back_home_row(app)]))
+        await respond(callback, error_text(exc, app), markup([back_home_row(app)]))
 
 
 @router.callback_query(AssignCb.filter(F.a == "t"))

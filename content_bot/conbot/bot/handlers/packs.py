@@ -1,6 +1,8 @@
 """Main Admin: emoji pack registry and the custom pack builder."""
 from __future__ import annotations
 
+import logging
+
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
@@ -8,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from conbot.bot import texts
 from conbot.bot.cb import BuildCb, Nav, PackCb
 from conbot.bot.filters import MainAdminOnly
-from conbot.bot.handlers.admin_management import error_text
+from conbot.bot.handlers.admin_management import error_text, filter_row
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import BuildFlow, PackReg
@@ -21,6 +23,7 @@ from conbot.bot.ui import (
     icon_html,
     icons,
     markup,
+    notice,
     select_button,
     titled,
 )
@@ -32,6 +35,7 @@ from conbot.services.access import Actor
 from conbot.services.builder import BUILDER_PAGE, full_set_name
 from conbot.services.packs import classify, fetch_custom_emoji_set, pack_link, parse_pack_link
 
+LOGGER = logging.getLogger(__name__)
 router = Router(name="packs")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
@@ -55,10 +59,9 @@ async def show_list(event, app, f: str = "a", page: int = 1) -> None:
             for p in result.items]
     body = texts.PACKS_TITLE.format(filter=texts.FILTER_PACK.get(f, ""))
     if not result.items:
-        body += "\n" + texts.EMPTY_LIST
+        body += "\n" + empty(app)
     body += "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages))
-    rows.append([button(app.theme, label, PackCb(a="l", f=c).pack(),
-                        style=None) for c, label in texts.FILTER_PACK.items()])
+    rows.append(filter_row(app, lambda c: PackCb(a="l", f=c).pack(), f, texts.FILTER_PACK))
     rows.append(pager_row(app, lambda p: PackCb(a="l", f=f, p=p).pack(), result.page, result.pages))
     rows.append([button(app.theme, texts.BTN_ADD_PACK, PackCb(a="new").pack(), icon="add", style=PRIMARY),
                  button(app.theme, texts.BTN_BUILDER, BuildCb(a="new").pack(), icon="builder", style=PRIMARY)])
@@ -112,7 +115,7 @@ async def view_pack(callback: CallbackQuery, callback_data: PackCb, app) -> None
     try:
         await show_pack(callback, app, callback_data.id)
     except DomainError as exc:
-        await respond(callback, error_text(exc), markup([back_home_row(app)]))
+        await respond(callback, error_text(exc, app), markup([back_home_row(app)]))
 
 
 @router.callback_query(PackCb.filter(F.a == "new"))
@@ -130,7 +133,7 @@ async def pack_link_received(message: Message, bot: Bot, app, state: FSMContext)
         sticker_set = await fetch_custom_emoji_set(bot, short_name)
         kind = classify(sticker_set)
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     await state.update_data(pack_short_name=short_name)
     await state.set_state(PackReg.preview)
@@ -153,7 +156,7 @@ async def confirm_pack(callback: CallbackQuery, bot: Bot, actor: Actor, app, sta
         await callback.answer(error_text(exc) if isinstance(exc, DomainError) else texts.STALE)
         return
     await callback.answer(texts.DONE)
-    await show_pack(callback, app, view.id, note=texts.PACK_REGISTERED)
+    await show_pack(callback, app, view.id, note=notice(app, "done", texts.PACK_REGISTERED))
 
 
 @router.callback_query(PackCb.filter(F.a == "ok"))
@@ -220,10 +223,10 @@ async def pack_rename(message: Message, actor: Actor, app, state: FSMContext) ->
     try:
         app.packs.rename(actor.telegram_user_id, int(data["pack_id"]), message.text or "")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     await state.clear()
-    await show_pack(message, app, int(data["pack_id"]), note=texts.DONE)
+    await show_pack(message, app, int(data["pack_id"]), note=notice(app, "done", texts.DONE))
 
 
 # ---- builder (F04 direct source links + U10 direct custom emoji selection) ------------------------
@@ -282,7 +285,7 @@ async def builder_links(message: Message, bot: Bot, actor: Actor, app, state: FS
     try:
         report = await app.builder.add_links(bot, actor.telegram_user_id, build_id, message.text or "")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     notes = [f"{icon_html(app.theme, 'done')} " + texts.BUILDER_ADDED.format(name=h(n), count=fa(c))
              for n, c in report.added]
@@ -470,7 +473,7 @@ async def builder_title(message: Message, actor: Actor, app, state: FSMContext) 
     try:
         app.builder.set_identity(actor.telegram_user_id, int(data["build_id"]), title=message.text or "")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     await state.set_state(None)
     await next_step(message, app, actor, int(data["build_id"]), state)
@@ -485,7 +488,7 @@ async def builder_short_name(message: Message, bot: Bot, actor: Actor, app, stat
         app.builder.set_identity(actor.telegram_user_id, int(data["build_id"]), short_name=message.text or "",
                                  bot_username=me.username or "")
     except DomainError as exc:
-        await message.answer(error_text(exc))
+        await message.answer(error_text(exc, app))
         return
     await state.set_state(None)
     await show_build_preview(message, app, actor, int(data["build_id"]))
@@ -498,18 +501,25 @@ async def builder_create(callback: CallbackQuery, callback_data: BuildCb, bot: B
     try:
         result = await app.builder.create(bot, actor.telegram_user_id, callback_data.id)
     except DomainError as exc:
-        await respond(callback, error_text(exc), markup([back_home_row(app)]))
+        await respond(callback, error_text(exc, app), markup([back_home_row(app)]))
         return
     if result.status == "created" and result.result_pack_id:
         await state.clear()  # S02: the builder workflow is complete
         view = app.packs.get(result.result_pack_id)
-        await show_pack(callback, app, view.id, note=f"{icon_html(app.theme, 'done')} " +
-                        texts.BUILDER_CREATED.format(link=h(pack_link(view.short_name))))
+        created = notice(app, "done", texts.BUILDER_CREATED.format(link=h(pack_link(view.short_name))))
+        try:
+            await show_pack(callback, app, view.id, note=created)
+        except Exception:
+            # DELTA-01: the pack is already created, verified and registered (the build row is `created`, so a
+            # repeated tap only re-renders and never creates again). A presentation failure must not look
+            # like a failed creation: log it and fall back to the plain confirmation.
+            LOGGER.exception("pack result rendering failed (build %s, pack %s)", callback_data.id, view.id)
+            await respond(callback, created, markup([back_home_row(app)]))
         return
     if result.status == "abandoned":
         await callback.answer(texts.STALE)
         return
-    await respond(callback, texts.BUILDER_FAILED.format(code=h(result.last_error or "")), markup([
+    await respond(callback, notice(app, "warning", texts.BUILDER_FAILED.format(code=h(result.last_error or ""))), markup([
         [button(app.theme, texts.BTN_RETRY, BuildCb(a="rt", id=callback_data.id).pack(), icon="refresh", style=PRIMARY)],
         back_home_row(app)]))
 

@@ -64,7 +64,7 @@ SEMANTIC_ICONS: dict[str, tuple[str, ...]] = {
 @dataclass
 class UiTheme:
     """Resolved semantic icon mapping. ``active`` comes from the configured UI pack, ``fallback``
-    from the default pack (https://t.me/addemoji/tgmacicons). Missing keys fall back to Unicode."""
+    from the default pack (DEFAULT_UI_EMOJI_PACK, conbot.config). Missing keys fall back to Unicode."""
 
     active: dict[str, str] = field(default_factory=dict)
     fallback: dict[str, str] = field(default_factory=dict)
@@ -133,6 +133,13 @@ def titled(theme: UiTheme, key: str, title: str) -> str:
 def line(theme: UiTheme, key: str, label: str, value: str) -> str:
     """One detail-card line ``<icon> label: value`` (value already escaped)."""
     return f"{icon_html(theme, key)} {label}: {value}"
+
+
+def notice(app_or_theme, key: str, text: str) -> str:
+    """A short system notice (success, warning, error, question) led by its semantic UI icon. ``text`` must be
+    system copy or already-escaped HTML; never user-authored content."""
+    theme = getattr(app_or_theme, "theme", app_or_theme)
+    return f"{icon_html(theme, key)} {text}"
 
 
 def empty(app_or_theme) -> str:

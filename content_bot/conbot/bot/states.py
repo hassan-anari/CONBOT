@@ -8,6 +8,7 @@ class AdminReg(StatesGroup):
 
 class DestReg(StatesGroup):
     waiting_chat = State()
+    waiting_label = State()  # DELTA-04: inspected and eligible, waiting for the internal label
     preview = State()
     renaming = State()
 

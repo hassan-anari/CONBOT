@@ -8,9 +8,8 @@ from aiogram.types import CallbackQuery, Message
 from conbot.bot import texts
 from conbot.bot.cb import Nav, UiPackCb
 from conbot.bot.filters import MainAdminOnly
-from conbot.bot.handlers.admin_management import error_text
 from conbot.bot.states import UiPackFlow
-from conbot.bot.ui import DANGER, SUCCESS, UiTheme, button, markup
+from conbot.bot.ui import DANGER, SUCCESS, UiTheme, button, markup, notice
 from conbot.emoji import tg_emoji
 from conbot.errors import DomainError
 from conbot.formatting import fa
@@ -37,13 +36,13 @@ async def link_received(message: Message, bot: Bot, app, state: FSMContext) -> N
     try:
         short_name, mapping = await app.ui_pack.validate(bot, message.text or "")
     except DomainError as exc:
-        await message.answer(texts.UI_INVALID + "\n" + error_text(exc))
+        await message.answer(notice(app, "warning", texts.UI_INVALID) + "\n" + texts.ERRORS.get(exc.code, texts.TEMPORARY_ERROR))
         return
     await state.update_data(ui_short_name=short_name, ui_mapping=mapping)
     await state.set_state(UiPackFlow.preview)
     lines = "\n".join(f"{tg_emoji(cid, '⭐')} {key}" for key, cid in mapping.items())
     preview_theme = UiTheme(active=mapping, fallback=app.theme.fallback)
-    await message.answer(texts.UI_PREVIEW.format(count=fa(len(mapping)), lines=lines), reply_markup=markup([
+    await message.answer(notice(app, "settings", texts.UI_PREVIEW.format(count=fa(len(mapping)), lines=lines)), reply_markup=markup([
         [button(preview_theme, texts.BTN_CONFIRM, UiPackCb(a="confirm").pack(), icon="confirm", style=SUCCESS),
          button(preview_theme, texts.BTN_CANCEL, Nav(to="cancel").pack(), icon="cancel", style=DANGER)],
         [button(preview_theme, texts.BTN_HOME, Nav(to="home").pack(), icon="home")]]))
