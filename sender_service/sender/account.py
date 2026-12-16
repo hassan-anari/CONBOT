@@ -90,7 +90,7 @@ class AccountMonitor:
     async def fresh(self, max_age_seconds: float | None = None) -> AccountStatus:
         max_age = self.interval if max_age_seconds is None else max_age_seconds
         checked = self.status.checked_at
-        if checked is None or utcnow() - checked > timedelta(seconds=max_age):
+        if checked is None or max_age <= 0 or utcnow() - checked > timedelta(seconds=max_age):
             return await self.refresh()
         return self.status
 

@@ -42,7 +42,7 @@ class Settings:
     account_check_interval_seconds: float = 300.0
     asset_retention_hours: int = 72
     spool_max_total_bytes: int | None = None
-    premium_recheck_seconds: float = 10.0
+    premium_recheck_seconds: float = 0.0  # 0 = always re-check right before a custom-emoji send
     poll_interval_seconds: float = 1.0
     log_level: str = "INFO"
 
@@ -79,6 +79,19 @@ def _float(environ: dict[str, str], key: str, default: float) -> float:
         raise ConfigurationError(f"{key} must be a number")
     if value <= 0:
         raise ConfigurationError(f"{key} must be positive")
+    return value
+
+
+def _nonneg_float(environ: dict[str, str], key: str, default: float) -> float:
+    raw = environ.get(key, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ConfigurationError(f"{key} must be a number")
+    if value < 0:
+        raise ConfigurationError(f"{key} must be >= 0")
     return value
 
 
@@ -179,7 +192,7 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         account_check_interval_seconds=_float(env, "ACCOUNT_CHECK_INTERVAL_SECONDS", 300.0),
         asset_retention_hours=_int(env, "ASSET_RETENTION_HOURS", 72, minimum=1) or 72,
         spool_max_total_bytes=((_int(env, "SPOOL_MAX_TOTAL_MB", None, minimum=1) or 0) * 1024 * 1024) or None,
-        premium_recheck_seconds=_float(env, "PREMIUM_RECHECK_SECONDS", 10.0),
+        premium_recheck_seconds=_nonneg_float(env, "PREMIUM_RECHECK_SECONDS", 0.0),
         poll_interval_seconds=_float(env, "WORKER_POLL_SECONDS", 1.0),
         log_level=env.get("LOG_LEVEL", "INFO").upper(),
     )
