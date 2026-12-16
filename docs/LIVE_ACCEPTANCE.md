@@ -95,6 +95,8 @@ Record: commit `__________` · date `__________` · operator `__________`
 - [ ] Deactivate a Content Admin with a scheduled job and a partially delivered job → no further publication;
       published messages remain; reactivation does not restore.
 - [ ] Remove an assignment while an immediate job is being handed off → the revoked destination receives nothing.
+- [ ] Remove an assignment (and, separately, deactivate a destination) for a released job scheduled a few minutes
+      ahead → at due time the revoked destination receives nothing; job detail shows the target cancelled at Sender.
 - [ ] Stop Sender across a scheduled time, restart → published once, late; job detail shows original time and delay.
 - [ ] Real album timing: send albums of 2, 5 and 10 items, plus a slow upload; preview count matches; resend a
       late part after submission → explicit "not added" notice.

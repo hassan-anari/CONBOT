@@ -101,7 +101,7 @@ Also covered by `integration_tests/test_migrations_and_hygiene.py` (6 passed) an
 |---|---|---|---|
 | [49693270794](https://github.com/hassan-anari/CONBOT/actions/runs/49693270794) (#38) | push | `0e97d61` | **success** — all jobs completed successfully |
 | [49693279175](https://github.com/hassan-anari/CONBOT/actions/runs/49693279175) (#39) | pull_request (synchronize #1) | `0e97d61` | **success** in 2m 34s |
-Jobs in each run: repository hygiene; sender_service (3.11, 3.12); content_bot (3.11, 3.12); content_bot with real
+Jobs in each run (7): repository hygiene; sender_service (3.11, 3.12); content_bot (3.11, 3.12); content_bot with real
 Redis 7 (service container); integration (two separate virtualenvs/processes over HTTP, incl. combined scenarios).
 Runs #16–#37 for the intermediate batch commits were **cancelled** by the workflow's concurrency group (superseded by
 the next push), not failed. Only annotations: GitHub's Node.js 20 deprecation warnings for `actions/checkout@v4` /
@@ -135,8 +135,12 @@ non-blocking. Nothing above has been verified against real Telegram.
 ## 9. Unresolved limitations (stated, not hidden)
 - A Telegram request already handed to MTProto cannot be recalled; a revocation that lands after release and after
   dispatch started is reported `in_flight` (the hold/release boundary removes the avoidable window).
-- Between CONBOT's authorization snapshot at release and Sender's commit of that release there is a sub-second
-  window in which a new revocation becomes a post-release per-target cancel (effective unless dispatch already began).
+- Release/revocation boundary (P1 closed in the final delta acceptance, see §13): a revocation committed after
+  CONBOT's release authorization read but before Sender commits the release is detected from the release response
+  and subset-cancelled in the same handoff-loop iteration. The only residual interval is Sender release commit →
+  that subset cancel (one HTTP round trip, no poll interval); a target dispatched by Sender's worker inside it is
+  Case B (irreversible, reported via `delivery.sent_after_local_cancel`). If Sender is unreachable the revocation
+  stays durably pending in `revoked_pending_json` and is applied on recovery/restart.
 - Debounce cannot guarantee album completeness (no Telegram signal); late parts are handled explicitly.
 - `delivery_unknown` still needs manual channel verification (no blind resend, no exactly-once claim).
 - Sticker set linkage depends on Telegram resolving the set document for the Sender account; otherwise an upload
@@ -174,6 +178,21 @@ inconsistency → no code change. Limitation: current full file contents of SIGB
 pagination, Redis/FSM helpers, Persian texts) could not be read; areas whose files did not appear in the latest
 commits' file lists were not re-verified beyond the earlier foundation-commit inspection. All other changes in
 those commits are trading logic (out of scope).
+
+## 13. Final delta acceptance — P1 closure (release/revocation race)
+Defect (found by the independent delta acceptance of `6f53ae1`): `revoke_target` treats an accepted, unreleased
+handoff as "before release" and only cancels the DeliveryRecord locally, relying on the release call. A revocation
+committed after `release_accepted` read authorization but before Sender applied the release was therefore released
+at Sender and never cancelled (scheduled jobs stayed eligible until due; reproduced over real HTTP).
+Correction (`content_bot/conbot/services/handoff.py`, `release_accepted`): after a successful release, every
+target that is locally `cancelled` but still non-terminal in the release response is added to
+`revoked_pending_json` (unless a full cancel is requested) and the handoff is kept unfinalized; the existing
+`sync_cancellations` subset-cancels it in the same `run_once`. No API, schema, Sender or migration change.
+Effective cancellation boundary: Sender `persist_intent` (target `cancelled_at`/job `cancel_requested_at` re-checked
+before every send request). A cancel that reaches Sender before that point is never published, including after the
+worker claimed the target (`in_flight` is reported honestly and resolves to `cancelled`).
+Regression tests: `content_bot/tests/test_release_revocation.py` (9), `sender_service/tests/test_release_revocation.py`
+(3), `integration_tests/test_release_revocation_http.py` (2, separate Sender process, fake MTProto send log).
 
 ## Status
 No unresolved P0/P1. All P2 findings fixed with regression evidence. Status: **READY-FOR-FINAL-DELTA-ACCEPTANCE**

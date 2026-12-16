@@ -405,6 +405,15 @@ class HandoffWorker:
                 h = s.get(Handoff, handoff_id)
                 h.released_at = utcnow()
                 self._apply_job(s, h, result["job"])
+                # A revocation committed after the authorization read above but before Sender
+                # applied the release is locally cancelled yet released at Sender: queue its subset cancel.
+                live = {t["chat_id"] for t in result["job"].get("targets", []) if t["state"] not in TARGET_TERMINAL}
+                late = [r.chat_id for r in s.scalars(select(DeliveryRecord).where(DeliveryRecord.handoff_id == h.id))
+                        if r.state == "cancelled" and r.chat_id in live]
+                if late and h.cancel_requested_at is None:
+                    pending = json.loads(h.revoked_pending_json or "[]")
+                    h.revoked_pending_json = json.dumps(sorted(set(pending) | set(late)))
+                    h.finalized = False
                 audit(s, None, "handoff.released", "content", h.content_id, handoff=h.id,
                       revoked=len(result.get("cancelled", [])), released=len(result.get("released", [])))
 
