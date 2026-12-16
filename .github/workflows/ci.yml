@@ -83,3 +83,50 @@ jobs:
           python -m alembic check
           python -m alembic downgrade base
       - run: python -m conbot --help
+
+  content-bot-redis:
+    name: content_bot with real Redis 7
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: content_bot
+    env:
+      TEST_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests/test_redis_live.py tests/test_foundation.py
+
+  integration:
+    name: Integration (two separate services over HTTP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [sender-service, content-bot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sender Service in its own virtualenv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-sender"
+          "$RUNNER_TEMP/venv-sender/bin/pip" install -r sender_service/requirements.txt
+      - name: Content bot + integration harness in another virtualenv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-bot"
+          "$RUNNER_TEMP/venv-bot/bin/pip" install -r content_bot/requirements-dev.txt -r integration_tests/requirements.txt
+      - name: Run integration and acceptance suite
+        working-directory: integration_tests
+        env:
+          SENDER_PYTHON: ${{ runner.temp }}/venv-sender/bin/python
+        run: '"$RUNNER_TEMP/venv-bot/bin/python" -m pytest -q'

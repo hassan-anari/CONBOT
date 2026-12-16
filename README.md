@@ -35,11 +35,29 @@ alembic upgrade head
 python -m conbot
 ```
 
+## Repository layout
+
+```
+content_bot/        aiogram bot (package conbot): admins, destinations, packs, UI pack, content, review,
+                    handoff outbox, tracking. Own requirements, .env.example, Alembic, tests.
+sender_service/     FastAPI + Telethon publication service (package sender). Own requirements,
+                    .env.example, Alembic, tests, versioned OpenAPI (openapi/v1.json).
+integration_tests/  Runs the Sender as a separate process and drives it over HTTP from CONBOT code.
+docs/               Specifications + DEPLOYMENT, SESSION_REUSE, LIVE_ACCEPTANCE, IMPLEMENTATION_REPORT.
+```
+
+Operations: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) · existing session reuse:
+[`docs/SESSION_REUSE.md`](docs/SESSION_REUSE.md) · owner live checklist:
+[`docs/LIVE_ACCEPTANCE.md`](docs/LIVE_ACCEPTANCE.md) · status and deviations:
+[`docs/IMPLEMENTATION_REPORT.md`](docs/IMPLEMENTATION_REPORT.md).
+
 ## Tests
 
 ```bash
 cd sender_service && pip install -r requirements-dev.txt && pytest -q
 cd content_bot && pip install -r requirements-dev.txt && pytest -q
+# integration (Sender in its own interpreter):
+cd integration_tests && SENDER_PYTHON=../sender_service/.venv/bin/python python -m pytest -q
 ```
 
 Automated tests use fake Telegram transports and disposable databases; they do **not** verify real

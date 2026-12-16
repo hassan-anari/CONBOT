@@ -214,3 +214,16 @@ async def test_jobs_cancel_flow_and_author_privacy(app, dp, bot_session):
     await dp.feed_update(bot, callback_update(AUTHOR, f"jb:v:{cid}:1:c"))
     assert session.calls("EditMessageText") == []
     assert app.content.get_for_author(app.content.get(cid).author_id, cid).author_status == "approved"
+
+
+async def test_archive_preserves_delivery_history(app):
+    _a, dests, cid, _r = approve_text(app, chats=(CHAT_A,))
+    await app.handoff.run_once()
+    app.sender.complete("jb_1", {CHAT_A: ("sent", [5], None)})
+    await app.handoff.reconcile()
+    app.destinations.set_status(ADMIN_1, dests[0], "archived")
+    history = app.handoff.handoffs_for_content(cid)
+    assert history[0]["records"][0]["label"].startswith("کانال") and history[0]["records"][0]["message_ids"] == [5]
+    view = app.content.get(cid)
+    original, final = app.content.revision_payloads(view.revision_id)
+    assert original == final  # no conversion selected: final equals original

@@ -97,7 +97,7 @@ def revoke_target(s: Session, destination_id: int, content_admin_id: int | None,
             record.state, record.error_code, record.updated_at = "cancelled", "revoked", now
             if not targets:
                 h.state, h.last_error = H_CANCELLED, "no_targets_left"
-        else:
+        elif h.cancel_requested_at is None:
             pending = json.loads(h.revoked_pending_json or "[]")
             if record.chat_id not in pending:
                 pending.append(record.chat_id)
@@ -286,6 +286,7 @@ class HandoffWorker:
                     with self.db.tx() as s:
                         h = s.get(Handoff, handoff_id)
                         h.cancel_synced_at, h.state = utcnow(), H_CANCELLED
+                        h.revoked_pending_json = "[]"  # a full cancel supersedes pending subset revocations
                         self._apply_job(s, h, result["job"])
                         audit(s, None, "handoff.cancel_synced", "content", h.content_id, handoff=h.id,
                               cancelled=len(result["cancelled"]), in_flight=len(result["in_flight"]),

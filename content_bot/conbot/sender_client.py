@@ -25,7 +25,11 @@ class SenderApiError(Exception):
 class SenderClient:
     def __init__(self, base_url: str, api_key: str, *, timeout: float = 30.0,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
+        host = httpx.URL(base_url).host
+        loopback = host in ("127.0.0.1", "localhost", "::1")
+        # Never route loopback traffic through an environment proxy (the API key must stay local).
         self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout, transport=transport,
+                                         trust_env=not loopback,
                                          headers={"Authorization": f"Bearer {api_key}",
                                                   "User-Agent": "conbot/1.0"})
 
