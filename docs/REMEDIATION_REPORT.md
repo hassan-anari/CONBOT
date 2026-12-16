@@ -194,6 +194,35 @@ worker claimed the target (`in_flight` is reported honestly and resolves to `can
 Regression tests: `content_bot/tests/test_release_revocation.py` (9), `sender_service/tests/test_release_revocation.py`
 (3), `integration_tests/test_release_revocation_http.py` (2, separate Sender process, fake MTProto send log).
 
+## 14. Final live-acceptance remediation (24 items, starting commit `8e853b0`)
+Owner live testing on native Windows found the items below; all are implemented on `mvp-implementation`
+(PR #1 unmerged). Tests: Sender 99, Content Bot 242 (real Redis; 237 + 5 skipped without it), integration 29;
+total 370, 0 failed.
+
+- F01–F03 root cause (source + reproduction at the Telethon network boundary): Sender spool objects are named
+  `secrets.token_hex(16)` without extension; `upload_file(path)` therefore produced an InputFile name with no
+  extension, and Telegram refuses `InputMediaUploadedPhoto` with an extension-less name (PHOTO_EXT_INVALID).
+  Single photo: SendMedia → mapped to `rpc_error` (owner #15). Album: UploadMedia in prepare → `upload_failed`
+  + retry-wait (owner #20). Mixed albums fail on their photo items. Documents never needed an extension, which is
+  why "as file" worked. Fix: `upload_name()` names photo uploads from the bytes' signature (JPEG/PNG/WebP, else
+  .jpg; no conversion) and documents by their original name; photo refusals → `media_invalid` (permanent);
+  stage-tagged safe diagnostics. Tests: `sender_service/tests/test_telethon_media.py` (12; 10 fail on the old
+  adapter). The exact live RPC error is inferred from Telethon's documented rule and the reproduced symptoms;
+  it must be confirmed by the owner's live run.
+- S01 root cause: content messages outside `Compose.waiting_content` (home state after a submission, pack
+  choice, preview, time steps) and album parts outside the workflow matched no handler and were dropped silently;
+  in addition, old compose callbacks (pack/preview/time) had no workflow check and could pull a user out of a newer
+  workflow, and a built album could set `choosing_pack` over a user who had already left. Fixes: fallback
+  handler answers every authorized message; `owns()` guard on compose callbacks; album FSM adoption only into the
+  collecting workflow; `reset_workflow()` single cleanup. Exact live trigger sequence not reproducible without the
+  owner's session; the three mechanisms are reproduced in `tests/test_live_delta.py`.
+- S02–S05, U01–U10, F04, E01–E05: see `docs/UX_SPEC.md`, `docs/PRODUCT_SPEC.md` (final revisions),
+  `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md` §1/§3a, migration `0008`, and `docs/LIVE_DELTA_CHECKLIST.md`.
+- E02: bisected aiogram 3.34.0 import with the owner's exact dependency versions: CPython 3.11.2–3.11.8 fail
+  (`unhashable type: 'FailFast'`), 3.11.9/3.11.10/3.11.11/3.11.13/3.11.18 and 3.12 pass. Minimum 3.11.9 enforced.
+- E05: new `windows` CI job (Python 3.11/3.12, independent venvs, imports, full Sender and Content Bot suites
+  incl. cross-process locks and real Sender process startup with the fake transport, migrations).
+
 ## Status
-No unresolved P0/P1. All P2 findings fixed with regression evidence. Status: **READY-FOR-FINAL-DELTA-ACCEPTANCE**
+No unresolved P0/P1. All P2 findings fixed with regression evidence. Status: **READY-FOR-FINAL-LIVE-DELTA-ACCEPTANCE**
 (subject to the owner-run live checklist; PR #1 not merged).

@@ -12,6 +12,7 @@ States queued, scheduled, sending, retry_wait, sent, failed, cancelled, delivery
 
 ## v1 additions (remediation, backward compatible)
 - POST /v1/jobs optional `hold: true` (part of the idempotent request): targets are created `held` and are never dispatched until released. A `due_at` in the past is accepted and delivered as soon as possible (late delivery, never dropped).
+- Target error codes (final remediation): `media_invalid` (Telegram refused the media itself, e.g. a photo; permanent, not retried), `upload_failed`/`upload_timeout` (confirmed no-send, retried), `rpc_error` (other permanent refusal). `error_message` may carry a safe stage + RPC class detail such as `(dispatch:PhotoExtInvalidError)`; never content or credentials.
 - POST /v1/jobs/{id}/release `{"cancel_targets": [...]}`: authorization boundary; atomically cancels the listed targets and makes the remaining held targets dispatchable (scheduled/queued by due_at). Idempotent; a repeated call only applies further cancellations. Response `{job, cancelled, released, not_cancellable}`.
 - GET /v1/jobs?idempotency_key=K: authenticated reconciliation; returns the client's job created with that key regardless of body (empty if none).
 - State `held` added; cancel accepts held targets. Attempt log entries carry `stage` (`prepare` = upload, nothing published; `dispatch` = request that may publish).
