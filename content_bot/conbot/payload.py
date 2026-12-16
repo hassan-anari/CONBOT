@@ -2,11 +2,7 @@
 Bot API preview rendering. Offsets are Telegram's UTF-16 offsets and are preserved verbatim."""
 from __future__ import annotations
 
-import contextlib
 import copy
-import hashlib
-import os
-import secrets
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +99,10 @@ def _media_item(message: Message) -> dict:
     if message.sticker:
         s = message.sticker
         fmt = "video" if s.is_video else ("animated" if s.is_animated else "static")
-        return {"type": "sticker", "media": _file(s, STICKER_MIME[fmt], None), "caption": "", "entities": [],
+        media = _file(s, STICKER_MIME[fmt], None)
+        if s.set_name:
+            media["set_name"] = s.set_name  # sticker set linkage (Sender resolves it where Telegram allows)
+        return {"type": "sticker", "media": media, "caption": "", "entities": [],
                 "attributes": _clean({"emoji": s.emoji or "", "mime_type": STICKER_MIME[fmt], "width": s.width,
                                       "height": s.height})}
     if message.document:
@@ -123,6 +122,25 @@ def _clean(attrs: dict) -> dict:
     return {k: v for k, v in attrs.items() if v is not None and v != ""}
 
 
+def media_item(message: Message) -> dict:
+    """One album component (explicit DomainError when it cannot be reproduced)."""
+    return _media_item(message)
+
+
+def album_payload(items: list[dict]) -> dict:
+    """Payload for album components already in Telegram order. A single surviving part is one message."""
+    if not items:
+        raise DomainError("empty_content")
+    if len(items) == 1:
+        return {"messages": [items[0]]}
+    kinds = {i["type"] for i in items}
+    if not kinds <= ALBUM_TYPES or not (kinds <= {"photo", "video"} or kinds in ({"document"}, {"audio"})):
+        raise DomainError("unsupported_album")
+    if len(items) > 10:
+        raise DomainError("unsupported_album")
+    return {"messages": [{"type": "album", "items": items}]}
+
+
 def extract_payload(messages: list[Message]) -> dict:
     """One content = one message or one album. Raises DomainError for anything not reproducible."""
     if not messages:
@@ -132,13 +150,7 @@ def extract_payload(messages: list[Message]) -> dict:
         group = {m.media_group_id for m in messages}
         if len(group) != 1 or None in group:
             raise DomainError("multiple_messages")
-        items = [_media_item(m) for m in messages]
-        kinds = {i["type"] for i in items}
-        if not kinds <= ALBUM_TYPES or not (kinds <= {"photo", "video"} or kinds in ({"document"}, {"audio"})):
-            raise DomainError("unsupported_album")
-        if len(items) > 10:
-            raise DomainError("unsupported_album")
-        return {"messages": [{"type": "album", "items": items}]}
+        return album_payload([_media_item(m) for m in messages])
     m = messages[0]
     if m.text is not None:
         if any(getattr(m, f, None) for f in UNSUPPORTED_FIELDS):
@@ -161,31 +173,13 @@ def has_media(payload: dict) -> bool:
     return any(True for _ in iter_media(payload))
 
 
-async def ingest_media(bot: Bot, payload: dict, media_root: Path, max_bytes: int) -> dict:
+async def ingest_media(bot: Bot, payload: dict, media_root: Path, settings) -> dict:
     """Download every media file once into CONBOT's own storage (never shared with Sender)."""
+    from conbot.media_transport import download_media
+
     payload = copy.deepcopy(payload)
-    media_root.mkdir(parents=True, exist_ok=True)
     for item in iter_media(payload):
-        media = item["media"]
-        if media.get("size") and media["size"] > max_bytes:
-            raise DomainError("media_too_large")
-        local = f"{secrets.token_hex(16)}.bin"
-        path = media_root / local
-        try:
-            await bot.download(media["file_id"], destination=path)
-        except DomainError:
-            raise
-        except Exception:
-            with contextlib.suppress(OSError):
-                path.unlink()
-            raise DomainError("media_download_failed")
-        size = path.stat().st_size
-        if size == 0 or size > max_bytes:
-            path.unlink()
-            raise DomainError("media_too_large" if size else "media_download_failed")
-        os.chmod(path, 0o600)
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        media.update({"local_name": local, "sha256": digest, "size": size})
+        item["media"].update(await download_media(bot, item["media"], media_root, settings))
     return payload
 
 

@@ -27,6 +27,7 @@ def feature_routers() -> list[Router]:
 def build_dispatcher(app, storage: BaseStorage, idempotency: UpdateIdempotency | None = None) -> Dispatcher:
     dp = Dispatcher(storage=storage)
     dp["app"] = app
+    app.services["fsm_storage"] = storage
     dp.update.outer_middleware(ErrorBoundary())
     dp.update.outer_middleware(PrivateChatGate())
     if idempotency is not None:

@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -47,8 +48,6 @@ register_content_admin_entry(30, lambda app: button(app.theme, texts.BTN_MY_REVI
 register_content_admin_entry(40, lambda app: button(app.theme, texts.BTN_MY_ACCEPTED, ContentCb(a="l", n=2).pack(),
                                                     icon="done"))
 LIST_CODES = {0: "p", 1: "r", 2: "a"}
-ALBUM_WAIT_SECONDS = 1.5
-_albums: dict[tuple[int, str], list[Message]] = {}
 
 
 def content_error(exc: Exception) -> str:
@@ -67,23 +66,33 @@ async def new_content(callback: CallbackQuery, app, state: FSMContext) -> None:
                                                               icon="cancel", style=DANGER)]]))
 
 
+@router.message(F.media_group_id)
+async def album_component(message: Message, bot: Bot, actor: Actor, app, state: FSMContext) -> None:
+    """Album parts: persisted durably one by one (SQLite), assembled after a quiet period (see
+    conbot.services.albums). Parts of an album already being collected are accepted in any FSM state."""
+    current = await state.get_state()
+    known = app.albums.find(message.chat.id, str(message.media_group_id)) is not None
+    if not known and current != Compose.waiting_content.state:
+        raise SkipHandler()
+    data = await state.get_data() if current == Compose.waiting_content.state else {}
+    try:
+        _collection_id, component_id = await app.albums.record(
+            message, actor, int(data["content_id"]) if data.get("content_id") else None)
+    except DomainError as exc:
+        await message.answer(content_error(exc))
+        return
+    if component_id is not None:
+        await app.albums.download_component(bot, component_id)
+    await asyncio.sleep(app.albums.quiet + 0.02)
+    await app.albums.flush_due(bot)
+
+
 @router.message(Compose.waiting_content)
 async def content_received(message: Message, bot: Bot, actor: Actor, app, state: FSMContext) -> None:
-    if message.media_group_id:
-        key = (message.chat.id, message.media_group_id)
-        if key in _albums:
-            _albums[key].append(message)
-            return
-        _albums[key] = [message]
-        await asyncio.sleep(app.services.get("album_wait_seconds", ALBUM_WAIT_SECONDS))
-        messages = _albums.pop(key, [message])
-    else:
-        messages = [message]
-    if await state.get_state() != Compose.waiting_content.state:
-        return
+    messages = [message]
     try:
         payload = extract_payload(messages)
-        payload = await ingest_media(bot, payload, app.settings.media_path, app.settings.max_media_bytes)
+        payload = await ingest_media(bot, payload, app.settings.media_path, app.settings)
     except DomainError as exc:
         await message.answer(content_error(exc))
         return
@@ -106,7 +115,7 @@ async def content_received(message: Message, bot: Bot, actor: Actor, app, state:
     await show_pack_choice(message, app, content_id, revision_id)
 
 
-async def show_pack_choice(event, app, content_id: int, revision_id: int, page: int = 1) -> None:
+def pack_choice_view(app, content_id: int, revision_id: int, page: int = 1):
     packs = app.packs.active_for_selection()
     per_page = 6
     pages = max(1, (len(packs) + per_page - 1) // per_page)
@@ -121,7 +130,12 @@ async def show_pack_choice(event, app, content_id: int, revision_id: int, page: 
     rows.append([button(app.theme, texts.BTN_ABANDON, ContentCb(a="ab", id=content_id).pack(), icon="cancel",
                         style=DANGER)])
     body = texts.PACK_CHOOSE.format(lines="\n\n".join(lines)) if packs else texts.PACK_CHOOSE_NONE
-    await respond(event, body, markup(rows))
+    return body, markup(rows)
+
+
+async def show_pack_choice(event, app, content_id: int, revision_id: int, page: int = 1) -> None:
+    body, keyboard = pack_choice_view(app, content_id, revision_id, page)
+    await respond(event, body, keyboard)
 
 
 @router.callback_query(ContentCb.filter(F.a == "pl"))
@@ -172,7 +186,15 @@ async def change_pack(callback: CallbackQuery, callback_data: ContentCb, app, st
 
 
 @router.callback_query(ContentCb.filter(F.a == "ed"))
-async def edit_content(callback: CallbackQuery, callback_data: ContentCb, app, state: FSMContext) -> None:
+async def edit_content(callback: CallbackQuery, callback_data: ContentCb, actor: Actor, app,
+                       state: FSMContext) -> None:
+    try:
+        editable = app.content.can_edit(actor.content_admin_id, callback_data.id)
+    except DomainError:
+        editable = False
+    if not editable:  # decided on the author-visible lifecycle only (no cancellation oracle)
+        await callback.answer(texts.STALE)
+        return
     await callback.answer()
     await state.set_state(Compose.waiting_content)
     await state.update_data(content_id=callback_data.id)

@@ -50,7 +50,10 @@ class AppContext:
                                                 poll_seconds=settings.outbox_poll_seconds,
                                                 reconcile_seconds=settings.reconcile_poll_seconds)
         app.services["jobs"] = JobsQuery(db, app.services["content"])
-        app.services["worker_factories"] = [_handoff_loop]
+        from conbot.services.albums import AlbumService
+
+        app.services["albums"] = AlbumService(app)
+        app.services["worker_factories"] = [_handoff_loop, _album_loop]
         return app
 
     @property
@@ -82,6 +85,10 @@ class AppContext:
         return self.services["content"]
 
     @property
+    def albums(self):
+        return self.services["albums"]
+
+    @property
     def ui_pack(self):
         return self.services["ui_pack"]
 
@@ -93,3 +100,19 @@ async def _handoff_loop(app: "AppContext", bot, stop) -> None:
         await deliver_notices(app, bot, worker)
 
     await app.handoff.run(stop, on_notices=notices)
+
+
+async def _album_loop(app: "AppContext", bot, stop) -> None:
+    """Recover interrupted album collections/downloads and assemble due albums (restart-safe)."""
+    import asyncio
+    import logging
+
+    while not stop.is_set():
+        try:
+            await app.albums.sweep(bot)
+        except Exception:
+            logging.getLogger("conbot.albums").exception("album sweep failed")
+        try:
+            await asyncio.wait_for(stop.wait(), max(0.5, app.settings.album_quiet_seconds / 2))
+        except asyncio.TimeoutError:
+            pass

@@ -72,7 +72,16 @@ async def run() -> int:
     storage = RedisStorage(redis, key_builder=DefaultKeyBuilder(prefix=f"conbot:fsm:{identity}"),
                            state_ttl=FSM_TTL_SECONDS, data_ttl=FSM_TTL_SECONDS)
     app.services["redis"] = redis
-    bot = Bot(settings.telegram_bot_token, default=DefaultBotProperties(parse_mode="HTML"))
+    from aiogram.client.session.aiohttp import AiohttpSession
+    from aiogram.client.telegram import TelegramAPIServer
+
+    from conbot.media_transport import cleanup_partial
+
+    cleanup_partial(settings.media_path)
+    # is_local=False on purpose: CONBOT never lets aiogram read the Local Bot API server's filesystem
+    # implicitly; local file retrieval goes through conbot.media_transport with explicit, validated mapping.
+    session = AiohttpSession(api=TelegramAPIServer.from_base(settings.bot_api_base_url, is_local=False))
+    bot = Bot(settings.telegram_bot_token, session=session, default=DefaultBotProperties(parse_mode="HTML"))
     from conbot.bot.icon_fallback import IconFallbackMiddleware
 
     bot.session.middleware(IconFallbackMiddleware(app.theme))

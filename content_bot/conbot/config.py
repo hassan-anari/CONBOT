@@ -9,6 +9,9 @@ from urllib.parse import urlparse
 from conbot.errors import ConfigurationError
 
 DEFAULT_UI_EMOJI_PACK = "https://t.me/addemoji/tgmacicons"
+DEFAULT_BOT_API_BASE_URL = "https://api.telegram.org"
+CLOUD_MAX_MEDIA_MB = 20
+LOCAL_MAX_MEDIA_MB = 2000
 _TOKEN = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 
 
@@ -28,6 +31,17 @@ class Settings:
     sender_timeout_seconds: float = 30.0
     log_level: str = "INFO"
     default_ui_pack_link: str = DEFAULT_UI_EMOJI_PACK
+    bot_api_base_url: str = DEFAULT_BOT_API_BASE_URL
+    bot_api_mode: str = "cloud"  # cloud | local
+    local_bot_api_server_dir: Path | None = None
+    local_bot_api_files_dir: Path | None = None
+    media_download_timeout_seconds: float = 300.0
+    album_quiet_seconds: float = 2.0
+    album_lock_ttl_seconds: float = 30.0
+
+    @property
+    def too_large_code(self) -> str:
+        return "media_too_large_cloud" if self.bot_api_mode == "cloud" else "media_too_large"
 
     def is_main_admin(self, telegram_user_id: int) -> bool:
         return telegram_user_id in self.main_admin_ids
@@ -75,6 +89,15 @@ def validate_sender_url(raw: str) -> str:
     return raw.strip().rstrip("/")
 
 
+def validate_bot_api_url(raw: str) -> str:
+    parsed = urlparse(raw.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigurationError("BOT_API_BASE_URL must be an http(s) URL")
+    if parsed.query or parsed.fragment or parsed.username or parsed.password or parsed.path not in ("", "/"):
+        raise ConfigurationError("BOT_API_BASE_URL must be a bare server URL (no path, credentials or query)")
+    return raw.strip().rstrip("/")
+
+
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
     env = dict(os.environ if environ is None else environ)
     token = env.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -94,6 +117,22 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         raise ConfigurationError("REDIS_URL must be a redis:// URL")
     media = env.get("MEDIA_PATH", "./runtime/media").strip() or "./runtime/media"
     max_media_mb = env.get("MAX_MEDIA_MB", "20").strip() or "20"
+    mode = (env.get("BOT_API_MODE", "cloud").strip().lower() or "cloud")
+    if mode not in ("cloud", "local"):
+        raise ConfigurationError("BOT_API_MODE must be 'cloud' or 'local'")
+    base_url = validate_bot_api_url(env.get("BOT_API_BASE_URL", DEFAULT_BOT_API_BASE_URL))
+    media_mb = _positive_int(max_media_mb, "MAX_MEDIA_MB")
+    if mode == "cloud" and media_mb > CLOUD_MAX_MEDIA_MB:
+        raise ConfigurationError("MAX_MEDIA_MB > 20 requires BOT_API_MODE=local (cloud Bot API downloads are "
+                                 "limited to 20 MB)")
+    if mode == "local" and media_mb > LOCAL_MAX_MEDIA_MB:
+        raise ConfigurationError("MAX_MEDIA_MB must be <= 2000 (Bot API upload limit)")
+    server_dir = env.get("LOCAL_BOT_API_SERVER_DIR", "").strip()
+    files_dir = env.get("LOCAL_BOT_API_FILES_DIR", "").strip()
+    if bool(server_dir) != bool(files_dir):
+        raise ConfigurationError("LOCAL_BOT_API_SERVER_DIR and LOCAL_BOT_API_FILES_DIR must be set together")
+    if server_dir and (mode != "local" or not server_dir.startswith("/") or not Path(files_dir).is_absolute()):
+        raise ConfigurationError("local Bot API file mapping requires BOT_API_MODE=local and absolute paths")
     return Settings(
         telegram_bot_token=token,
         main_admin_ids=admins,
@@ -103,7 +142,14 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         database_url=database_url,
         redis_url=redis_url,
         media_path=Path(media),
-        max_media_bytes=_positive_int(max_media_mb, "MAX_MEDIA_MB") * 1024 * 1024,
+        max_media_bytes=media_mb * 1024 * 1024,
+        bot_api_base_url=base_url,
+        bot_api_mode=mode,
+        local_bot_api_server_dir=Path(server_dir) if server_dir else None,
+        local_bot_api_files_dir=Path(files_dir) if files_dir else None,
+        media_download_timeout_seconds=_float(env, "MEDIA_DOWNLOAD_TIMEOUT_SECONDS", 300.0),
+        album_quiet_seconds=_float(env, "ALBUM_QUIET_SECONDS", 2.0),
+        album_lock_ttl_seconds=_float(env, "ALBUM_LOCK_TTL_SECONDS", 30.0),
         outbox_poll_seconds=_float(env, "OUTBOX_POLL_SECONDS", 2.0),
         reconcile_poll_seconds=_float(env, "RECONCILE_POLL_SECONDS", 10.0),
         sender_timeout_seconds=_float(env, "SENDER_TIMEOUT_SECONDS", 30.0),
