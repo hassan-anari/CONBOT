@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, mvp-implementation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-hygiene:
+    name: Repository hygiene (no secrets/sessions/databases)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse committed sessions, env files and databases
+        run: |
+          if git ls-files | grep -E '(\.session$|\.session-journal$|(^|/)\.env$|\.db$|\.sqlite3?$|-wal$|-shm$)'; then
+            echo "forbidden runtime/secret file is tracked"; exit 1; fi
+      - name: No cross-service imports
+        run: |
+          if grep -rnE '^\s*(from|import)\s+conbot' sender_service --include=*.py; then exit 1; fi
+          if grep -rnE '^\s*(from|import)\s+sender(\.|\s|$)' content_bot --include=*.py; then exit 1; fi
+
+  sender-service:
+    name: sender_service (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        working-directory: sender_service
+    env:
+      DATABASE_URL: sqlite:///${{ github.workspace }}/ci-runtime/sender-ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m ruff check --config ../ruff.toml .
+      - run: python -m pytest -q
+      - name: Migrations on fresh SQLite
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m alembic downgrade base
+      - run: python -m sender --help
+
+  content-bot:
+    name: content_bot (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        working-directory: content_bot
+    env:
+      DATABASE_URL: sqlite:///${{ github.workspace }}/ci-runtime/conbot-ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m ruff check --config ../ruff.toml .
+      - run: python -m pytest -q
+      - name: Migrations on fresh SQLite
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m alembic downgrade base
+      - run: python -m conbot --help
+
+  content-bot-redis:
+    name: content_bot with real Redis 7
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: content_bot
+    env:
+      TEST_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests/test_redis_live.py tests/test_foundation.py tests/test_live_delta.py
+
+  windows:
+    name: Windows native (Python ${{ matrix.python-version }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Interpreter (aiogram 3.34 needs CPython >= 3.11.9)
+        run: python -c "import sys; print(sys.version); assert sys.version_info >= (3, 11, 9)"
+      - name: Independent virtual environments
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-sender"
+          python -m venv "$RUNNER_TEMP/venv-bot"
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m pip install -q -r sender_service/requirements-dev.txt
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m pip install -q -r content_bot/requirements-dev.txt
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m pip check
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m pip check
+      - name: Imports (Sender, Content Bot, aiogram) and no fcntl on Windows
+        run: |
+          (cd sender_service && "$RUNNER_TEMP/venv-sender/Scripts/python" -c "import sender.runtime, sender.api.app; print('sender ok')")
+          (cd content_bot && "$RUNNER_TEMP/venv-bot/Scripts/python" -c "import aiogram, conbot.runtime; print('aiogram', aiogram.__version__)")
+      - name: Sender suite (cross-process locking, process startup with fake transport, media preparation)
+        working-directory: sender_service
+        run: |
+          export DATABASE_URL="sqlite:///$(cygpath -m "$RUNNER_TEMP")/sender-ci.db"
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m pytest -q
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m alembic upgrade head
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m alembic check
+          "$RUNNER_TEMP/venv-sender/Scripts/python" -m sender --help
+      - name: Content Bot suite (FSM/commands, menus, builder, startup smoke) and migrations
+        working-directory: content_bot
+        run: |
+          export DATABASE_URL="sqlite:///$(cygpath -m "$RUNNER_TEMP")/conbot-ci.db"
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m pytest -q
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m alembic upgrade head
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m alembic check
+          "$RUNNER_TEMP/venv-bot/Scripts/python" -m conbot --help
+
+  integration:
+    name: Integration (two separate services over HTTP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [sender-service, content-bot]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sender Service in its own virtualenv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-sender"
+          "$RUNNER_TEMP/venv-sender/bin/pip" install -r sender_service/requirements.txt
+      - name: Content bot + integration harness in another virtualenv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv-bot"
+          "$RUNNER_TEMP/venv-bot/bin/pip" install -r content_bot/requirements-dev.txt -r integration_tests/requirements.txt
+      - name: Run integration and acceptance suite
+        working-directory: integration_tests
+        env:
+          SENDER_PYTHON: ${{ runner.temp }}/venv-sender/bin/python
+        run: '"$RUNNER_TEMP/venv-bot/bin/python" -m pytest -q'

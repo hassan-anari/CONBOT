@@ -1,0 +1,5 @@
+# Installed on top of content_bot/requirements-dev.txt. The Sender Service runs in its OWN
+# interpreter/venv given by SENDER_PYTHON (defaults to the current interpreter).
+pytest>=8
+pytest-asyncio>=0.24
+httpx>=0.27
