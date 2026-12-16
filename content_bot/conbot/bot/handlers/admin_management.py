@@ -40,7 +40,7 @@ def error_text(exc: DomainError) -> str:
 
 
 def filter_row(app, make, current: str):
-    return [button(app.theme, ("• " if code == current else "") + label, make(code), style=PRIMARY if code == current else None)
+    return [button(app.theme, label, make(code), style=None)
             for code, label in texts.FILTER_LABELS.items()]
 
 

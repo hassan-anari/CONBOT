@@ -57,8 +57,8 @@ async def show_list(event, app, f: str = "a", page: int = 1) -> None:
     if not result.items:
         body += "\n" + texts.EMPTY_LIST
     body += "\n" + fa(texts.PAGE.format(page=result.page, pages=result.pages))
-    rows.append([button(app.theme, ("• " if c == f else "") + label, PackCb(a="l", f=c).pack(),
-                        style=PRIMARY if c == f else None) for c, label in texts.FILTER_PACK.items()])
+    rows.append([button(app.theme, label, PackCb(a="l", f=c).pack(),
+                        style=None) for c, label in texts.FILTER_PACK.items()])
     rows.append(pager_row(app, lambda p: PackCb(a="l", f=f, p=p).pack(), result.page, result.pages))
     rows.append([button(app.theme, texts.BTN_ADD_PACK, PackCb(a="new").pack(), icon="add", style=PRIMARY),
                  button(app.theme, texts.BTN_BUILDER, BuildCb(a="new").pack(), icon="builder", style=PRIMARY)])
@@ -68,11 +68,21 @@ async def show_list(event, app, f: str = "a", page: int = 1) -> None:
 
 async def show_pack(event, app, pack_id: int, note: str | None = None) -> None:
     v = app.packs.get(pack_id)
-    body = texts.PACK_VIEW.format(label=h(v.label), title=h(v.title), kind=texts.KIND_LABELS[v.kind],
-                                  count=fa(v.emoji_count), status=texts.PACK_STATUS[v.status],
-                                  default=texts.YES if v.is_default else texts.NO, link=h(v.link),
-                                  samples=samples_html(app.packs.samples(v.id, 10)), **icons(app),
-                                  status_icon=icon_html(app.theme, "on" if v.status == PACK_ACTIVE else "off"))
+    body = texts.PACK_VIEW.format(
+        label=h(v.label),
+        title=h(v.title),
+        kind=texts.KIND_LABELS[v.kind],
+        count=fa(v.emoji_count),
+        status=texts.PACK_STATUS[v.status],
+        default=texts.YES if v.is_default else texts.NO,
+        link=h(v.link),
+        samples=samples_html(app.packs.samples(v.id, 10)),
+        **icons(app),
+        status_icon=icon_html(
+            app.theme,
+            "on" if v.status == PACK_ACTIVE else "off"
+        )
+    )
     if note:
         body = f"{note}\n\n{body}"
     rows = []

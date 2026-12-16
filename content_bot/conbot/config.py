@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from conbot.errors import ConfigurationError
 
-DEFAULT_UI_EMOJI_PACK = "https://t.me/addemoji/tgmacicons"
+DEFAULT_UI_EMOJI_PACK = "https://t.me/addemoji/NewsEmoji"
 DEFAULT_BOT_API_BASE_URL = "https://api.telegram.org"
 CLOUD_MAX_MEDIA_MB = 20
 LOCAL_MAX_MEDIA_MB = 2000

@@ -130,9 +130,9 @@ async def collect_status(app) -> list[tuple[str, str]]:
     if redis is not None:
         try:
             await redis.ping()
-            rows.append(("Redis", texts.STATUS_OK))
+            rows.append(("سرویس کش", texts.STATUS_OK))
         except Exception:
-            rows.append(("Redis", texts.STATUS_FAIL))
+            rows.append(("سرویس کش", texts.STATUS_FAIL))
     if app.sender is not None:
         try:
             status = await app.sender.account_status()
