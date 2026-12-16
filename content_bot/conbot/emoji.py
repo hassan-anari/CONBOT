@@ -3,26 +3,24 @@
 Conversion never changes the text: it overlays ``custom_emoji`` entities on Unicode emoji that have a
 mapping in the selected pack. Existing custom emoji and unmatched emoji are preserved; nothing is
 converted inside code/pre entities; partial grapheme matches (e.g. a base emoji followed by a skin
-tone modifier or ZWJ) are never converted.
+tone modifier or ZWJ) are never converted: matching works on extended grapheme clusters.
 """
 from __future__ import annotations
 
 from html import escape
 
+import regex
+
+_GRAPHEME = regex.compile(r"\X")
+
 VS16 = "\ufe0f"
 ZWJ = "\u200d"
 KEYCAP = "\u20e3"
-_EXTENDERS = {VS16, ZWJ, KEYCAP, "\ufe0e"}
 NO_CONVERT_ENTITY_TYPES = {"code", "pre", "custom_emoji"}
 
 
 def normalize(emoji: str) -> str:
     return emoji.replace(VS16, "").replace("\ufe0e", "")
-
-
-def _is_extender(ch: str) -> bool:
-    cp = ord(ch)
-    return ch in _EXTENDERS or 0x1F3FB <= cp <= 0x1F3FF or 0xE0020 <= cp <= 0xE007F
 
 
 def utf16_len(text: str) -> int:
@@ -37,31 +35,18 @@ def _utf16_prefix(text: str) -> list[int]:
 
 
 def find_emoji(text: str, keys: set[str]) -> list[tuple[int, int, str]]:
-    """Return (utf16_offset, utf16_length, normalized_key) for full-grapheme matches of ``keys``."""
+    """Return (utf16_offset, utf16_length, normalized_key) for WHOLE extended grapheme clusters equal to
+    a key (ignoring variation selectors). A component inside an unmatched compound emoji (ZWJ sequence,
+    flag, skin-tone or keycap sequence) is never matched, because matching is per grapheme cluster
+    (Unicode UAX #29 via ``regex`` ``\\X``)."""
     if not keys or not text:
         return []
-    max_len = max(len(k) for k in keys) + 4
     prefix = _utf16_prefix(text)
     out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        matched = 0
-        for length in range(min(max_len, n - i), 0, -1):
-            segment = text[i:i + length]
-            if segment[0] == VS16:
-                break
-            norm = normalize(segment)
-            if norm and norm in keys:
-                end = i + length
-                while end < n and text[end] == VS16:
-                    end += 1
-                if end < n and _is_extender(text[end]):
-                    continue  # would split a grapheme (modifier/ZWJ sequence)
-                out.append((prefix[i], prefix[end] - prefix[i], norm))
-                matched = end - i
-                break
-        i += matched or 1
+    for m in _GRAPHEME.finditer(text):
+        norm = normalize(m.group())
+        if norm and norm in keys:
+            out.append((prefix[m.start()], prefix[m.end()] - prefix[m.start()], norm))
     return out
 
 
