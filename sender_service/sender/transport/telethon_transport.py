@@ -21,6 +21,7 @@ from sender.transport.base import (
     OutgoingMessage,
     PermanentError,
     SessionUnavailable,
+    SlowModeWait,
 )
 
 LOGGER = logging.getLogger("sender.telethon")
@@ -179,6 +180,32 @@ class TelethonTransport:
         return types.InputMediaUploadedDocument(file=handle, mime_type=mime, attributes=attrs,
                                                 force_file=force_file, spoiler=spoiler)
 
+    async def _sticker_from_set(self, message: OutgoingMessage):
+        """Send the original sticker document from its set (keeps set linkage) when it can be resolved.
+
+        Uses the set short name and the Bot API file id only to identify the document id; the document is
+        taken from the account's own getStickerSet result (account-specific access hash). Falls back to
+        an upload (no linkage) when the set or document cannot be resolved. Not verified live."""
+        from telethon import errors, functions, types, utils
+
+        name = message.attributes.get("sticker_set_name")
+        file_id = message.attributes.get("sticker_file_id")
+        if not name or not file_id:
+            return None
+        try:
+            resolved = utils.resolve_bot_file_id(file_id)
+            if resolved is None:
+                return None
+            result = await self._require()(functions.messages.GetStickerSetRequest(
+                stickerset=types.InputStickerSetShortName(name), hash=0))
+        except (errors.RPCError, ValueError, TypeError, OSError) as exc:
+            LOGGER.info("sticker set not resolvable (%s); uploading without set linkage", type(exc).__name__)
+            return None
+        for doc in getattr(result, "documents", []) or []:
+            if int(doc.id) == int(resolved.id):
+                return types.InputMediaDocument(id=types.InputDocument(doc.id, doc.access_hash, doc.file_reference))
+        return None
+
     async def prepare(self, chat_id: int, message: OutgoingMessage) -> Any:
         """Upload files. Nothing is published here, so every failure is a confirmed no-send."""
         from telethon import errors, functions, types, utils
@@ -195,15 +222,23 @@ class TelethonTransport:
                     uploaded = await client(functions.messages.UploadMediaRequest(peer, self._input_media(types, item, handle)))
                     medias.append(utils.get_input_media(uploaded))
                 return {"peer": peer, "medias": medias}
+            if message.type == "sticker":
+                linked = await self._sticker_from_set(message)
+                if linked is not None:
+                    return {"peer": peer, "media": linked, "sticker_linked": True}
             handle = await client.upload_file(str(message.asset_path))
-            return {"peer": peer, "media": self._input_media(types, message, handle)}
-        except errors.FloodWaitError as exc:
+            return {"peer": peer, "media": self._input_media(types, message, handle), "sticker_linked": False}
+        except (errors.FloodWaitError, errors.FloodPremiumWaitError) as exc:
             raise FloodWait(exc.seconds)
+        except (errors.UnauthorizedError, errors.AuthKeyError) as exc:
+            raise SessionUnavailable("session_unavailable", type(exc).__name__)
         except (errors.ChatWriteForbiddenError, errors.ChatAdminRequiredError, errors.ChannelPrivateError,
                 errors.ChatSendMediaForbiddenError, errors.UserBannedInChannelError, errors.ChatRestrictedError):
             raise PermanentError("no_post_rights")
         except (ValueError, errors.PeerIdInvalidError, errors.ChannelInvalidError):
             raise PermanentError("chat_not_found")
+        except errors.TimedOutError:
+            raise NoSendError("upload_timeout", "TimedOutError")  # nothing is published by an upload
         except errors.RPCError as exc:
             raise NoSendError("upload_failed", type(exc).__name__)
         except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
@@ -230,10 +265,14 @@ class TelethonTransport:
                     peer, prepared["media"], message.text, random_id=random_ids[0],
                     entities=_entity_objects(types, message.entities) or None)
             result = await client(request)
+        except errors.SlowModeWaitError as exc:
+            # Destination-specific: only this chat waits (must be caught before generic flood errors).
+            raise SlowModeWait(exc.seconds)
         except (errors.FloodWaitError, errors.FloodPremiumWaitError) as exc:
             raise FloodWait(exc.seconds)
-        except errors.SlowModeWaitError as exc:
-            raise FloodWait(exc.seconds)
+        except (errors.UnauthorizedError, errors.AuthKeyError) as exc:
+            # The server refused to execute the request because the session is not usable.
+            raise SessionUnavailable("session_unavailable", type(exc).__name__)
         except (errors.ChatWriteForbiddenError, errors.ChatAdminRequiredError, errors.ChannelPrivateError,
                 errors.ChatSendMediaForbiddenError, errors.UserBannedInChannelError, errors.ChatRestrictedError):
             raise PermanentError("no_post_rights")
@@ -246,11 +285,16 @@ class TelethonTransport:
             raise PermanentError("invalid_payload")
         except errors.RandomIdDuplicateError:
             raise AmbiguousError("random_id_duplicate", "a message with this random id already exists")
+        except errors.TimedOutError:
+            # -503 Timeout: Telegram may still have executed the request.
+            raise AmbiguousError("dispatch_timeout", "TimedOutError")
         except errors.ServerError as exc:
             raise AmbiguousError("server_error", type(exc).__name__)
         except errors.RPCError as exc:
+            if (getattr(exc, "code", None) or 0) >= 500 or (getattr(exc, "code", None) or 0) < 0:
+                raise AmbiguousError("server_error", type(exc).__name__)
             raise PermanentError("rpc_error", type(exc).__name__)
-        except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
+        except (OSError, ConnectionError, asyncio.TimeoutError, TimeoutError) as exc:
             raise AmbiguousError("connection_lost", type(exc).__name__)
         ids: dict[int, int] = {}
         for update in getattr(result, "updates", []) or []:

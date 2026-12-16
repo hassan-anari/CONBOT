@@ -21,10 +21,13 @@ from sender.transport.base import (
     OutgoingMessage,
     PermanentError,
     SessionUnavailable,
+    SlowModeWait,
     Transport,
 )
 
 LOGGER = logging.getLogger("sender.worker")
+# Seconds to wait before re-checking an infrastructure condition (session/Premium unverifiable).
+HOLD_RETRY_SECONDS = 30.0
 
 
 class DeliveryWorker:
@@ -149,69 +152,92 @@ class DeliveryWorker:
         core = self.core
         status = await self.monitor.fresh()
         if not status.ready:
-            core.finish(claimed, state=RETRY_WAIT, outcome="transient", error_code=status.error_code or "account_not_ready",
-                        error_message="sender account not ready", next_attempt_at=utcnow() + core.backoff(1))
+            # Infrastructure condition, nothing was sent: hold without consuming the retry budget.
+            core.finish(claimed, state=RETRY_WAIT, outcome="held", error_code=status.error_code or "account_not_ready",
+                        error_message="sender account not ready", next_attempt_at=utcnow() + core.backoff(1),
+                        stage="prepare")
             return
         needs_premium = claimed.has_custom_emoji or max_caption_len(claimed.payload) > MAX_CAPTION_UTF16_NON_PREMIUM
-        if needs_premium and not status.premium:
-            # Never strip custom emoji or truncate captions: fail clearly instead.
-            core.finish(claimed, state=FAILED, outcome="permanent", error_code="premium_unavailable",
-                        error_message="Premium is required for this payload")
-            return
+        if needs_premium:
+            # Re-verify Premium right before a custom-emoji publication (not only the periodic cache).
+            status = await self.monitor.fresh(core.settings.premium_recheck_seconds)
+            if not status.ready or status.error_code == "check_failed":
+                core.finish(claimed, state=RETRY_WAIT, outcome="held", error_code="premium_unverified",
+                            error_message="Premium readiness could not be verified; held, nothing stripped",
+                            next_attempt_at=utcnow() + timedelta(seconds=HOLD_RETRY_SECONDS), stage="prepare")
+                return
+            if not status.premium:
+                # Never strip custom emoji, substitute or truncate captions: fail clearly instead.
+                core.finish(claimed, state=FAILED, outcome="permanent", error_code="premium_unavailable",
+                            error_message="Premium is required for this payload", stage="prepare")
+                return
         for index, message in enumerate(claimed.payload["messages"]):
             if claimed.progress[index].get("message_ids"):
                 continue  # already published on an earlier attempt
             stage = "prepare"
+            revert = None
             try:
                 outgoing = self._outgoing(claimed, message)
                 prepared = await self.transport.prepare(claimed.chat_id, outgoing)
                 random_ids = core.persist_intent(claimed, index)
                 if random_ids is None:
-                    core.finish(claimed, state=CANCELLED, outcome="cancelled", error_code="cancelled")
+                    core.finish(claimed, state=CANCELLED, outcome="cancelled", error_code="cancelled", stage=stage)
                     return
                 stage = "dispatch"
+                revert = index
                 message_ids = await self.transport.dispatch(claimed.chat_id, outgoing, prepared, random_ids)
+            except SlowModeWait as exc:
+                # Only this destination waits (all clients); the account and other chats continue.
+                until = utcnow() + timedelta(seconds=exc.seconds)
+                core.set_destination_throttle(claimed.chat_id, until)
+                core.finish(claimed, state=RETRY_WAIT, outcome="slow_mode", error_code="slow_mode",
+                            error_message=f"destination slow mode {exc.seconds}s", next_attempt_at=until,
+                            flood_wait=exc.seconds, revert_dispatch_index=revert, stage=stage)
+                return
             except FloodWait as exc:
                 until = utcnow() + timedelta(seconds=exc.seconds)
                 core.extend_flood_wait(until)
                 core.finish(claimed, state=RETRY_WAIT, outcome="flood_wait", error_code="flood_wait",
                             error_message=f"rate limited for {exc.seconds}s", next_attempt_at=until,
-                            flood_wait=exc.seconds, revert_dispatch_index=index if stage == "dispatch" else None)
+                            flood_wait=exc.seconds, revert_dispatch_index=revert, stage=stage)
                 return
             except NoSendError as exc:
-                self._retry_or_fail(claimed, exc.code, index if stage == "dispatch" else None)
+                self._retry_or_fail(claimed, exc.code, revert, stage)
                 return
             except PermanentError as exc:
                 core.finish(claimed, state=FAILED, outcome="permanent", error_code=exc.code,
-                            error_message="rejected by Telegram", revert_dispatch_index=index if stage == "dispatch" else None)
+                            error_message="rejected by Telegram", revert_dispatch_index=revert, stage=stage)
                 return
             except SessionUnavailable as exc:
-                if stage == "dispatch":
-                    core.finish(claimed, state=DELIVERY_UNKNOWN, outcome="ambiguous", error_code=exc.code,
-                                error_message="session lost during send")
-                else:
-                    self._retry_or_fail(claimed, exc.code, None)
+                # Telegram refused to execute the request (or it never left): confirmed no-send. Hold until
+                # the session is usable again; the account monitor reports it and ticks stop meanwhile.
+                self.monitor.mark_unavailable(exc.code)
+                core.finish(claimed, state=RETRY_WAIT, outcome="held", error_code="session_unavailable",
+                            error_message="sender session unavailable; nothing sent",
+                            next_attempt_at=utcnow() + timedelta(seconds=HOLD_RETRY_SECONDS),
+                            revert_dispatch_index=revert, stage=stage)
                 return
             except AmbiguousError as exc:
                 core.finish(claimed, state=DELIVERY_UNKNOWN, outcome="ambiguous", error_code=exc.code,
-                            error_message="outcome unknown; not retried automatically")
+                            error_message="outcome unknown; not retried automatically", stage=stage)
                 return
             except Exception as exc:
                 if stage == "prepare":
-                    self._retry_or_fail(claimed, "prepare_failed", None)
+                    self._retry_or_fail(claimed, "prepare_failed", None, stage)
                 else:
                     core.finish(claimed, state=DELIVERY_UNKNOWN, outcome="ambiguous", error_code="unexpected_error",
-                                error_message=type(exc).__name__)
+                                error_message=type(exc).__name__, stage=stage)
                 return
             core.persist_sent_message(claimed, index, message_ids)
-        core.finish(claimed, state=SENT, outcome="sent")
+        core.finish(claimed, state=SENT, outcome="sent", stage="dispatch")
 
-    def _retry_or_fail(self, claimed: ClaimedTarget, code: str, revert_index: int | None) -> None:
+    def _retry_or_fail(self, claimed: ClaimedTarget, code: str, revert_index: int | None, stage: str) -> None:
         failures = self.core.transient_failures(claimed.target_id) + 1
         if failures >= self.max_attempts:
             self.core.finish(claimed, state=FAILED, outcome="transient", error_code=code,
-                             error_message="retry limit reached", revert_dispatch_index=revert_index)
+                             error_message="retry limit reached", revert_dispatch_index=revert_index, stage=stage)
             return
         self.core.finish(claimed, state=RETRY_WAIT, outcome="transient", error_code=code,
                          error_message="temporary failure; will retry",
-                         next_attempt_at=utcnow() + self.core.backoff(failures), revert_dispatch_index=revert_index)
+                         next_attempt_at=utcnow() + self.core.backoff(failures), revert_dispatch_index=revert_index,
+                         stage=stage)
