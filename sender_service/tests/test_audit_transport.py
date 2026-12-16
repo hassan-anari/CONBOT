@@ -27,7 +27,7 @@ class Raising:
     async def get_input_entity(self, ref):
         return object()
 
-    async def upload_file(self, path):
+    async def upload_file(self, path, **kwargs):  # file_name= is passed since F01
         raise self.exc
 
 

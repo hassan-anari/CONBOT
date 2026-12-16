@@ -26,6 +26,32 @@ from sender.transport.base import (
 
 LOGGER = logging.getLogger("sender.telethon")
 
+_IMAGE_SIGNATURES = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"))
+
+# Telegram rejects a photo whose uploaded InputFile name has no image extension (PHOTO_EXT_INVALID) or whose
+# bytes cannot be processed as an image. These are confirmed no-send payload errors, never ambiguous.
+PHOTO_ERRORS = ("PhotoExtInvalidError", "PhotoInvalidDimensionsError", "PhotoInvalidError", "ImageProcessFailedError",
+                "PhotoSaveFileInvalidError", "PhotoContentTypeInvalidError", "PhotoFileMissingError")
+
+
+def upload_name(item: OutgoingMessage) -> str:
+    """Name of the uploaded InputFile.
+
+    Spool objects are stored under random names WITHOUT an extension, and Telethon only appends an extension
+    taken from that name. Telegram requires an image extension for InputMediaUploadedPhoto, so a photo gets one
+    from its actual bytes (no conversion: the original bytes are uploaded unchanged). Documents keep their
+    original file name when there is one."""
+    path = Path(item.asset_path)
+    if item.type == "photo":
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+        ext = next((e for sig, e in _IMAGE_SIGNATURES if head.startswith(sig)), None)
+        if ext is None and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+            ext = ".webp"
+        return "photo" + (ext or ".jpg")
+    name = (item.attributes or {}).get("file_name")
+    return str(name) if name else path.name
+
 
 def _entity_objects(types, entities: list[dict]) -> list[Any]:
     simple = {
@@ -73,12 +99,13 @@ class TelethonTransport:
         if not path.is_file():
             # Never let Telethon create a fresh (unauthorized) session that would require a login.
             raise SessionUnavailable("session_missing", "configured session file does not exist")
-        try:
-            mode = path.stat().st_mode
-            if mode & (stat.S_IRWXG | stat.S_IRWXO):
-                os.chmod(path, 0o600)
-        except OSError:
-            LOGGER.warning("could not restrict session file permissions")
+        if os.name == "posix":  # Windows has no POSIX mode bits; protect the file with NTFS ACLs (docs)
+            try:
+                mode = path.stat().st_mode
+                if mode & (stat.S_IRWXG | stat.S_IRWXO):
+                    os.chmod(path, 0o600)
+            except OSError:
+                LOGGER.warning("could not restrict session file permissions")
         session_name = str(path)[:-len(".session")] if path.suffix == ".session" else str(path)
         client = TelegramClient(session_name, self._api_id, self._api_hash, receive_updates=False,
                                 flood_sleep_threshold=0, request_retries=1, auto_reconnect=True)
@@ -218,7 +245,7 @@ class TelethonTransport:
             if message.type == "album":
                 medias = []
                 for item in message.items:
-                    handle = await client.upload_file(str(item.asset_path))
+                    handle = await client.upload_file(str(item.asset_path), file_name=upload_name(item))
                     uploaded = await client(functions.messages.UploadMediaRequest(peer, self._input_media(types, item, handle)))
                     medias.append(utils.get_input_media(uploaded))
                 return {"peer": peer, "medias": medias}
@@ -226,7 +253,7 @@ class TelethonTransport:
                 linked = await self._sticker_from_set(message)
                 if linked is not None:
                     return {"peer": peer, "media": linked, "sticker_linked": True}
-            handle = await client.upload_file(str(message.asset_path))
+            handle = await client.upload_file(str(message.asset_path), file_name=upload_name(message))
             return {"peer": peer, "media": self._input_media(types, message, handle), "sticker_linked": False}
         except (errors.FloodWaitError, errors.FloodPremiumWaitError) as exc:
             raise FloodWait(exc.seconds)
@@ -240,9 +267,11 @@ class TelethonTransport:
         except errors.TimedOutError:
             raise NoSendError("upload_timeout", "TimedOutError")  # nothing is published by an upload
         except errors.RPCError as exc:
-            raise NoSendError("upload_failed", type(exc).__name__)
+            if type(exc).__name__ in PHOTO_ERRORS:
+                raise PermanentError("media_invalid", f"prepare:{type(exc).__name__}")
+            raise NoSendError("upload_failed", f"prepare:{type(exc).__name__}")
         except (OSError, ConnectionError, asyncio.TimeoutError) as exc:
-            raise NoSendError("upload_failed", type(exc).__name__)
+            raise NoSendError("upload_failed", f"prepare:{type(exc).__name__}")
 
     async def dispatch(self, chat_id: int, message: OutgoingMessage, prepared: Any,
                        random_ids: list[int]) -> list[int]:
@@ -291,9 +320,11 @@ class TelethonTransport:
         except errors.ServerError as exc:
             raise AmbiguousError("server_error", type(exc).__name__)
         except errors.RPCError as exc:
+            if type(exc).__name__ in PHOTO_ERRORS:  # refused before anything was published
+                raise PermanentError("media_invalid", f"dispatch:{type(exc).__name__}")
             if (getattr(exc, "code", None) or 0) >= 500 or (getattr(exc, "code", None) or 0) < 0:
                 raise AmbiguousError("server_error", type(exc).__name__)
-            raise PermanentError("rpc_error", type(exc).__name__)
+            raise PermanentError("rpc_error", f"dispatch:{type(exc).__name__}")
         except (OSError, ConnectionError, asyncio.TimeoutError, TimeoutError) as exc:
             raise AmbiguousError("connection_lost", type(exc).__name__)
         ids: dict[int, int] = {}

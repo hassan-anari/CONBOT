@@ -1,6 +1,7 @@
 """Telethon transport safety without network: never logs in interactively."""
 from __future__ import annotations
 
+import os
 import types as pytypes
 
 import pytest
@@ -63,7 +64,8 @@ async def test_unauthorized_session_fails_clearly_without_login(tmp_path, fake_t
         await transport.start()
     assert caught.value.code == "session_unauthorized"
     assert fake_telethon.instances[0].calls == ["connect", "is_user_authorized", "disconnect"]
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    if os.name == "posix":
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
 
 
 async def test_valid_session_reused_and_account_checked(tmp_path, fake_telethon):

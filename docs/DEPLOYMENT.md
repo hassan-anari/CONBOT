@@ -10,8 +10,15 @@ Telegram Bot API  <──>  content_bot (python -m conbot)  ──HTTP──>  s
 ```
 
 ## 1. Prerequisites
-- Linux/macOS host with persistent local disk, Python 3.11 or 3.12.
-- Redis 6+ listening locally (`redis-server`), used only for ephemeral FSM state, poller lease, update
+- Linux/macOS or native Windows 10/11 host with persistent local disk.
+- Python **3.12** (recommended; owner-verified 3.12.10) or **3.11.9+**. CPython 3.11.0–3.11.8 cannot import
+  aiogram 3.34 (`TypeError: unhashable type: 'FailFast'` inside `typing.py`; bisected: 3.11.8 fails,
+  3.11.9 works with aiogram 3.34.0 / pydantic 2.14.4 / pydantic-core 2.50.5 / typing-extensions 4.16.0 /
+  annotated-types 0.8.0). `python -m conbot` refuses such interpreters with an explicit message. The Sender
+  itself imports on 3.11.2, but use the same supported interpreter for both. Keep one virtualenv per service.
+- Redis 6+ (any RESP2 server; Redis 7 in CI, 8.x verified locally). CONBOT connects with RESP2 explicitly
+  (no HELLO/RESP3 probe, so no "does not support HELLO" fallback warning); `REDIS_PROTOCOL=3` opts into RESP3.
+  No Redis modules are needed. Redis listening locally (`redis-server`), used only for ephemeral FSM state, poller lease, update
   de-duplication and per-album locks/debounce (all keys expire). It is not a source of truth; losing it only
   resets in-progress dialogs and delays album assembly (components are already in SQLite).
 - A **new** bot created with @BotFather by the Premium account (custom emoji in bot messages and
@@ -54,6 +61,73 @@ to start if another process holds its Redis poller lease (one poller per token).
 
 Start order: Redis → Sender → content bot. Stopping order: content bot → Sender. Both handle
 SIGTERM gracefully (in-flight sends finish; nothing is lost because intent and results are in SQLite).
+
+## 3a. Native Windows (PowerShell / PyCharm, no Docker or WSL)
+Same independent-service model; only commands and paths differ. Run each service from its own directory.
+
+```powershell
+# Python 3.12 (or 3.11.9+) from python.org; check:
+py -3.12 --version
+
+# --- Sender Service ---
+cd sender_service
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1          # PyCharm: set this .venv as the project interpreter for sender_service
+python -m pip install -r requirements.txt
+python -m pip check
+Copy-Item .env.example .env            # edit with Notepad / PyCharm
+python -m sender new-client-key conbot # SENDER_CLIENTS entry -> sender .env, API key -> content_bot .env
+python -m alembic upgrade head
+python -m sender serve
+```
+`.env` paths on Windows: use absolute paths with forward slashes or escaped backslashes, e.g.
+`TELEGRAM_SESSION_PATH=C:/conbot/runtime/sender/account.session`, `SPOOL_PATH=C:/conbot/runtime/sender/spool`,
+`DATABASE_URL=sqlite:///C:/conbot/runtime/sender/sender.db`. Reuse the existing authorized `.session` file
+(copy it, never create a new session; see SESSION_REUSE.md). Health: in a second PowerShell window
+`Invoke-RestMethod http://127.0.0.1:8080/health` and
+`Invoke-RestMethod http://127.0.0.1:8080/v1/account/status -Headers @{Authorization="Bearer <key>"}`
+(`ready` and `premium_ready` must be true).
+
+```powershell
+# --- Content Bot (second terminal, its own venv) ---
+cd content_bot
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python -m conbot --check               # interpreter, imports, configuration; no network
+python -m alembic upgrade head
+python -m conbot
+```
+Redis on Windows: any Redis-compatible RESP2 server reachable at `REDIS_URL` (e.g. Memurai, or Redis on another
+host); CONBOT needs no modules.
+
+Order: Redis → Sender → Content Bot; stop with Ctrl+C in reverse order (Content Bot first). Both stop
+gracefully; Ctrl+C on Windows is handled without POSIX signal handlers.
+
+Exclusive ownership on Windows: the Sender takes OS byte-range locks (`msvcrt`, byte 0) on
+`<SPOOL_PATH>/sender.lock` and `<session>.session.lock`; a second Sender on the same session/spool exits with
+code 3 ("another Sender process already owns this session/spool"). The lock disappears with the process (also
+after a crash/kill); leftover `.lock` files are harmless and must not be deleted while a Sender runs.
+
+Credential and session security on Windows: POSIX `chmod 600` has no effect on NTFS. Keep `.env` files, the
+`.session` file and the runtime directory in a folder only your Windows account can read (Properties →
+Security, remove other users/groups), outside any synced/shared folder, and never commit them.
+
+Troubleshooting: `ModuleNotFoundError: fcntl` → you are running a pre-remediation checkout; update.
+`TypeError: unhashable type: 'FailFast'` → Python older than 3.11.9; recreate the venv with 3.12.
+`another Sender process already owns this session/spool` → another Sender (or PyCharm run) is still running.
+`database schema is not at the latest migration` → run `python -m alembic upgrade head` in that service.
+
+### Upgrading an existing installation (no data loss)
+1. Stop the Content Bot, then the Sender. Back up both runtime directories / SQLite files.
+2. Replace the source tree with the new commit (keep `.env`, databases, spool, media and the session file;
+   remove local source patches such as the temporary `fcntl` workaround — the fix is now permanent).
+3. In each service's venv: `python -m pip install -r requirements.txt`.
+4. `python -m alembic upgrade head` in `sender_service` (no Sender schema change) and in `content_bot`
+   (adds migration `0008`: builder-scoped source table; in-progress builder drafts are migrated; all
+   destinations, admins, assignments, packs, UI pack, content, history, schedules and jobs are kept).
+5. Start Sender, then Content Bot. In-progress dialogs may restart (FSM is temporary); send `/start`.
 
 ## 4. Example systemd units (loopback only)
 ```ini
@@ -130,6 +204,7 @@ Logs go to stderr with token/API-key/API-hash redaction; message contents are no
   replacement job was created; inspect it in "کارهای جاری" and cancel if needed.
 
 ## 9. New configuration (remediation)
+- `REDIS_PROTOCOL` (Content Bot, optional, default `2`): `3` opts into RESP3.
 CONBOT: `BOT_API_MODE`, `BOT_API_BASE_URL`, `LOCAL_BOT_API_SERVER_DIR`, `LOCAL_BOT_API_FILES_DIR`,
 `MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, `ALBUM_QUIET_SECONDS`, `ALBUM_LOCK_TTL_SECONDS` (all optional, safe defaults).
 Sender: `SPOOL_MAX_TOTAL_MB`, `PREMIUM_RECHECK_SECONDS` (optional). Migrations: Sender `0002`, CONBOT `0006`, `0007`

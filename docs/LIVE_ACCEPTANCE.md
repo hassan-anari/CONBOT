@@ -1,3 +1,5 @@
+> Final live delta acceptance for the latest remediation: see **docs/LIVE_DELTA_CHECKLIST.md** (only changed behavior).
+
 # Owner-operated live Telegram acceptance checklist
 
 Automated CI uses fake Telegram transports only; **none of the items below has been verified
@@ -31,7 +33,8 @@ Record: commit `__________` · date `__________` · operator `__________`
 
 ## A03 Packs
 - [ ] Register a real custom emoji pack link; samples render as real custom emoji.
-- [ ] Builder: two Non-Adaptive source packs, numbered toggles, paging, selected count, duplicate
+- [ ] Builder (revised, see LIVE_DELTA_CHECKLIST.md): two Non-Adaptive source pack LINKS, direct custom emoji
+      selection buttons, paging, selected count, duplicate
       Unicode conflict resolution, title/short name, confirmation → real pack created under the
       Premium owner; link `https://t.me/addemoji/<name>_by_<bot>` opens; mapping verified.
 - [ ] Builder blocks Adaptive + Non-Adaptive mixing. Interrupt creation (stop bot mid-way), restart,
@@ -40,8 +43,9 @@ Record: commit `__________` · date `__________` · operator `__________`
 ## A04 UI pack
 - [ ] Content admin sending `/set-new-botui-emoji-pack` gets nothing.
 - [ ] Main Admin private chat: send a valid link → preview → confirm → menus show the new icons
-      immediately; invalid link → old pack stays; "بازگشت به پیش‌فرض" → tgmacicons; restart keeps choice.
-- [ ] Button styles (primary/success/danger) render on current clients; text readable without color.
+      (Reply Keyboard and message icons) immediately; invalid link → old pack stays; "بازگشت به پیش‌فرض" → tgmacicons; restart keeps choice.
+- [ ] Semantic button colors (navigation default; selection primary; confirm success; reject/cancel danger)
+      render on current clients; text readable without color.
 - [ ] Content conversion packs unchanged by UI pack changes.
 
 ## A05 Text fidelity

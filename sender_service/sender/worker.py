@@ -202,11 +202,16 @@ class DeliveryWorker:
                             flood_wait=exc.seconds, revert_dispatch_index=revert, stage=stage)
                 return
             except NoSendError as exc:
-                self._retry_or_fail(claimed, exc.code, revert, stage)
+                LOGGER.warning("no-send failure target=%s stage=%s code=%s detail=%s", claimed.target_id, stage,
+                               exc.code, _detail(exc))
+                self._retry_or_fail(claimed, exc.code, revert, stage, _detail(exc))
                 return
             except PermanentError as exc:
+                LOGGER.warning("rejected target=%s stage=%s code=%s detail=%s", claimed.target_id, stage, exc.code,
+                               _detail(exc))
                 core.finish(claimed, state=FAILED, outcome="permanent", error_code=exc.code,
-                            error_message="rejected by Telegram", revert_dispatch_index=revert, stage=stage)
+                            error_message=_message("rejected by Telegram", exc), revert_dispatch_index=revert,
+                            stage=stage)
                 return
             except SessionUnavailable as exc:
                 # Telegram refused to execute the request (or it never left): confirmed no-send. Hold until
@@ -231,13 +236,27 @@ class DeliveryWorker:
             core.persist_sent_message(claimed, index, message_ids)
         core.finish(claimed, state=SENT, outcome="sent", stage="dispatch")
 
-    def _retry_or_fail(self, claimed: ClaimedTarget, code: str, revert_index: int | None, stage: str) -> None:
+    def _retry_or_fail(self, claimed: ClaimedTarget, code: str, revert_index: int | None, stage: str,
+                       detail: str = "") -> None:
         failures = self.core.transient_failures(claimed.target_id) + 1
+        suffix = f" ({detail})" if detail else ""
         if failures >= self.max_attempts:
             self.core.finish(claimed, state=FAILED, outcome="transient", error_code=code,
-                             error_message="retry limit reached", revert_dispatch_index=revert_index, stage=stage)
+                             error_message="retry limit reached" + suffix, revert_dispatch_index=revert_index,
+                             stage=stage)
             return
         self.core.finish(claimed, state=RETRY_WAIT, outcome="transient", error_code=code,
-                         error_message="temporary failure; will retry",
+                         error_message="temporary failure; will retry" + suffix,
                          next_attempt_at=utcnow() + self.core.backoff(failures), revert_dispatch_index=revert_index,
                          stage=stage)
+
+
+def _detail(exc: Exception) -> str:
+    """Safe diagnostic detail: the transport's own stage/RPC class name (never content or credentials)."""
+    text = str(exc)
+    return "" if text == getattr(exc, "code", None) else text[:120]
+
+
+def _message(base: str, exc: Exception) -> str:
+    detail = _detail(exc)
+    return f"{base} ({detail})" if detail else base
