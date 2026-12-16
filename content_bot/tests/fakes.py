@@ -149,6 +149,9 @@ class FakeSenderJobs(FakeSender):
         self.on_create = None
         self.cancel_calls: list[tuple] = []
         self.create_calls: list[str] = []
+        self.bodies: list[str] = []
+        self.release_calls: list[tuple] = []
+        self.on_release = None
 
     async def upload_asset(self, path, *, sha256, mime_type, file_name):
         import hashlib
@@ -162,7 +165,10 @@ class FakeSenderJobs(FakeSender):
     async def create_job(self, key, body):
         import json
 
+        if isinstance(body, str):
+            body = json.loads(body)
         self.create_calls.append(key)
+        self.bodies.append(json.dumps(body, sort_keys=True))
         if self.fail_next:
             raise self.fail_next.pop(0)
         if self.on_create:
@@ -175,7 +181,7 @@ class FakeSenderJobs(FakeSender):
                 raise SenderApiError(409, "idempotency_conflict", "")
         else:
             job_id = f"jb_{len(self.jobs) + 1}"
-            state = "scheduled" if body.get("due_at") else "queued"
+            state = "held" if body.get("hold") else self._dispatch_state(body)
             self.jobs[job_id] = {"id": job_id, "state": state, "_canonical": canonical, "body": body,
                                  "targets": [{"chat_id": c, "state": state, "attempts": 0, "message_ids": [],
                                               "error": None, "sent_at": None} for c in body["targets"]]}
@@ -188,8 +194,44 @@ class FakeSenderJobs(FakeSender):
             raise SenderUnavailable("response lost")
         return self._public(job)
 
+    @staticmethod
+    def _dispatch_state(body):
+        from datetime import datetime, timezone
+
+        due = body.get("due_at")
+        return "scheduled" if due and datetime.fromisoformat(due) > datetime.now(timezone.utc) else "queued"
+
+    async def find_job_by_key(self, key):
+        job_id = self.by_key.get(key)
+        return self._public(self.jobs[job_id]) if job_id else None
+
+    async def release_job(self, job_id, cancel_targets):
+        self.release_calls.append((job_id, list(cancel_targets)))
+        if self.fail_next:
+            raise self.fail_next.pop(0)
+        if self.on_release:
+            hook, self.on_release = self.on_release, None
+            hook()
+        job = self.jobs[job_id]
+        result = {"cancelled": [], "released": [], "not_cancellable": []}
+        for t in job["targets"]:
+            if t["chat_id"] in cancel_targets:
+                if t["state"] in ("held", "queued", "scheduled", "retry_wait", "cancelled"):
+                    t["state"] = "cancelled"
+                    result["cancelled"].append(t["chat_id"])
+                else:
+                    result["not_cancellable"].append(t["chat_id"])
+            elif t["state"] == "held":
+                t["state"] = self._dispatch_state(job["body"])
+                result["released"].append(t["chat_id"])
+        job["released"] = True
+        self._aggregate(job)
+        return {"job": self._public(job), **result}
+
     def _public(self, job):
-        return {k: v for k, v in job.items() if not k.startswith("_") and k != "body"}
+        import copy
+
+        return copy.deepcopy({k: v for k, v in job.items() if not k.startswith("_") and k not in ("body", "released")})
 
     def _aggregate(self, job):
         states = {t["state"] for t in job["targets"]}
@@ -220,7 +262,7 @@ class FakeSenderJobs(FakeSender):
         for t in job["targets"]:
             if targets and t["chat_id"] not in targets:
                 continue
-            if t["state"] in ("queued", "scheduled", "retry_wait", "cancelled"):
+            if t["state"] in ("held", "queued", "scheduled", "retry_wait", "cancelled"):
                 t["state"] = "cancelled"
                 result["cancelled"].append(t["chat_id"])
             elif t["state"] == "sending":

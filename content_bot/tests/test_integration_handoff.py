@@ -162,25 +162,32 @@ async def test_reconcile_partial_delivery_and_album_ids(app):
     assert h.sender_state == "partial" and h.finalized
 
 
-async def test_expired_schedule_before_handoff_requires_new_choice(app):
+async def test_no_handoff_expiry_late_delivery_keeps_original_schedule(app):
+    """F-04: Sender unreachable until long after the due time -> still approved, delivered late."""
     due = datetime.now(timezone.utc) + timedelta(minutes=10)
     _a, _d, cid, _r = approve_text(app, due=due)
+    app.sender.fail_next = [SenderUnavailable("down")] * 3
+    for _ in range(3):
+        with app.db.tx() as s:
+            s.get(Handoff, handoff(app, cid).id).next_attempt_at = datetime.now(timezone.utc)
+        await app.handoff.run_once()
     with app.db.tx() as s:
-        s.get(Handoff, handoff(app, cid).id).due_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        h = s.get(Handoff, handoff(app, cid).id)
+        h.next_attempt_at = datetime.now(timezone.utc)
     await app.handoff.run_once()
-    assert handoff(app, cid).state == "expired" and app.sender.create_calls == []
-    assert app.content.get(cid).status == "awaiting_new_time"
-    assert app.handoff.expired_notices[0].content_id == cid
-    app.content.choose_new_time(app.content.get(cid).author_id, cid, "immediate", None)
-    await app.handoff.run_once()
-    assert handoff(app, cid).state == "accepted"
+    h = handoff(app, cid)
+    assert h.state == "accepted" and app.content.get(cid).status == "approved"
+    assert len(set(app.sender.bodies)) == 1 and len(app.sender.jobs) == 1
+    assert json.loads(h.request_json)["due_at"] == app.sender.jobs["jb_1"]["body"]["due_at"]
 
 
 async def test_validation_rejection_fails_and_alerts(app):
     _a, _d, cid, _r = approve_text(app)
     app.sender.fail_next = [SenderApiError(422, "validation_error", "")]
     await app.handoff.run_once()
-    assert handoff(app, cid).state == "failed" and app.handoff.failure_alerts == [cid]
+    assert handoff(app, cid).state == "failed"
+    assert [(k, c) for _i, k, c, _d in app.handoff.pending_alerts()] == [("handoff_failed", cid)]
+    assert set(r.state for r in records(app, handoff(app, cid).id).values()) == {"failed"}
 
 
 async def test_jobs_ui_outcomes_and_silent_cancel(app, dp, bot_session):

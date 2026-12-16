@@ -50,6 +50,9 @@ def app(settings):
     db = Database(settings.database_url)
     db.create_all_for_tests()
     context = AppContext.build(settings, db=db, sender=FakeSenderJobs())
+    from fakeredis import FakeAsyncRedis
+
+    context.services["redis"] = FakeAsyncRedis()  # real-Redis variants: tests/test_redis_live.py
     yield context
     db.dispose()
 
