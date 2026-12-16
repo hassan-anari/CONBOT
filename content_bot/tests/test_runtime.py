@@ -28,8 +28,13 @@ async def test_runtime_starts_and_shuts_down_cleanly(env, monkeypatch):
     session = MockSession()
     real_bot = Bot
 
-    def make_bot(token, default=None):
-        return real_bot(token, session=session, default=default)
+    seen_api = []
+
+    def make_bot(token, session=None, default=None):
+        seen_api.append(session.api if session is not None else None)
+        return real_bot(token, session=mock_session, default=default)
+
+    mock_session = session
 
     monkeypatch.setattr(runtime, "Bot", make_bot)
     polled = asyncio.Event()
@@ -45,6 +50,8 @@ async def test_runtime_starts_and_shuts_down_cleanly(env, monkeypatch):
     # lease released on shutdown; a second instance could start
     assert not [k async for k in redis.scan_iter(match="conbot:tg:*:poller")]
     assert session.calls("GetStickerSet")  # default UI pack looked up at startup
+    # Cloud Bot API by default; aiogram is never told to read a local server's filesystem implicitly
+    assert seen_api and seen_api[0].base.startswith("https://api.telegram.org") and not seen_api[0].is_local
 
 
 async def test_second_instance_refused_while_lease_held(env, monkeypatch):
