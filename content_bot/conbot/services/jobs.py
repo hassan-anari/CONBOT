@@ -12,6 +12,7 @@ from conbot.models import (
     C_REVISION_REQUIRED,
     H_ACCEPTED,
     H_PENDING,
+    H_RECONCILE,
     Content,
     Handoff,
 )
@@ -27,7 +28,7 @@ class JobsQuery:
 
     def _open_handoff(self):
         return exists().where(Handoff.content_id == Content.id, Handoff.finalized.is_(False),
-                              Handoff.state.in_((H_PENDING, H_ACCEPTED)))
+                              Handoff.state.in_((H_PENDING, H_ACCEPTED, H_RECONCILE)))
 
     def _page(self, where, page: int) -> Page:
         page = clamp_page(page)

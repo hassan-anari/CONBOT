@@ -44,3 +44,18 @@ def content_approved(session: Session, content, revision) -> None:
 def content_cancelled(session: Session, content, actor: int) -> None:
     for listener in list(_content_cancelled):
         listener(session, content, actor)
+
+
+# listener(session, content_admin_id, new_status, actor_telegram_id): a content admin was deactivated or
+# archived. Every unsent publication of that admin is cancelled durably in the same transaction.
+_author_revoked: list[Callable] = []
+
+
+def on_author_revoked(listener: Callable) -> None:
+    if listener not in _author_revoked:
+        _author_revoked.append(listener)
+
+
+def author_revoked(session: Session, content_admin_id: int, new_status: str, actor: int) -> None:
+    for listener in list(_author_revoked):
+        listener(session, content_admin_id, new_status, actor)

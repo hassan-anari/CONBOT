@@ -38,7 +38,7 @@ from conbot.pagination import PAGE_SIZE, Page, clamp_page
 from conbot.payload import convert_payload
 from conbot.services.admins import AdminService
 from conbot.services.audit import audit
-from conbot.services.events import content_approved, content_cancelled
+from conbot.services.events import content_approved, content_cancelled, on_author_revoked
 from conbot.services.packs import PackService
 
 AUTHOR_LISTS = {
@@ -74,6 +74,14 @@ class Decision:
     author_telegram_id: int
 
 
+def author_visible(content: Content) -> str:
+    """The lifecycle state the author is allowed to know. A silent cancellation is never visible: every
+    author-facing decision (edit, submit, pack, preview, schedule, revision, lists) is based on this."""
+    if content.status == C_CANCELLED:
+        return content.author_visible_status or C_APPROVED
+    return content.status
+
+
 def effective_due(content: Content, revision: ContentRevision) -> datetime | None:
     if content.due_override_kind == "immediate":
         return None
@@ -104,7 +112,7 @@ class ContentService:
     def _view(self, s, content: Content) -> ContentView:
         rev = s.get(ContentRevision, content.current_revision_id) if content.current_revision_id else None
         admin = s.get(ContentAdmin, content.author_id)
-        author_status = content.status if content.status != C_CANCELLED else (content.author_visible_status or C_APPROVED)
+        author_status = author_visible(content)
         due = effective_due(content, rev) if rev else None
         last_rejected = s.scalar(select(ContentRevision.reject_reason).where(
             ContentRevision.content_id == content.id, ContentRevision.status == R_REJECTED)
@@ -145,53 +153,77 @@ class ContentService:
     # ---- author: compose -------------------------------------------------------------------
     def create_draft(self, author_id: int, payload: dict, source_chat_id: int, source_message_ids: list[int]) -> tuple[int, int]:
         with self.db.tx() as s:
-            admin = s.get(ContentAdmin, author_id)
-            if admin is None or admin.status != ADMIN_ACTIVE:
-                raise NotFound("content_admin")
-            content = Content(author_id=admin.id, author_telegram_id=admin.telegram_user_id, mode=admin.mode,
-                              status=C_DRAFT)
-            s.add(content)
-            s.flush()
-            rev = ContentRevision(content_id=content.id, number=1, status=R_DRAFT,
-                                  original_payload_json=json.dumps(payload, ensure_ascii=False),
-                                  source_chat_id=source_chat_id, source_message_ids_json=json.dumps(source_message_ids))
-            s.add(rev)
-            s.flush()
-            content.current_revision_id = rev.id
-            return content.id, rev.id
+            return self.create_draft_in(s, author_id, payload, source_chat_id, source_message_ids)
+
+    def create_draft_in(self, s, author_id: int, payload: dict, source_chat_id: int,
+                        source_message_ids: list[int]) -> tuple[int, int]:
+        admin = s.get(ContentAdmin, author_id)
+        if admin is None or admin.status != ADMIN_ACTIVE:
+            raise NotFound("content_admin")
+        content = Content(author_id=admin.id, author_telegram_id=admin.telegram_user_id, mode=admin.mode,
+                          status=C_DRAFT)
+        s.add(content)
+        s.flush()
+        rev = ContentRevision(content_id=content.id, number=1, status=R_DRAFT,
+                              original_payload_json=json.dumps(payload, ensure_ascii=False),
+                              source_chat_id=source_chat_id, source_message_ids_json=json.dumps(source_message_ids))
+        s.add(rev)
+        s.flush()
+        content.current_revision_id = rev.id
+        return content.id, rev.id
 
     def replace_draft_payload(self, author_id: int, content_id: int, payload: dict, source_chat_id: int,
                               source_message_ids: list[int]) -> int:
         """Edit before submission (draft) or start a new revision after rejection. Returns revision id."""
         with self.db.tx() as s:
-            content = self._author_content(s, author_id, content_id)
-            rev = s.get(ContentRevision, content.current_revision_id)
-            if content.status == C_DRAFT and rev.status == R_DRAFT:
+            return self.replace_draft_payload_in(s, author_id, content_id, payload, source_chat_id,
+                                                 source_message_ids)
+
+    def replace_draft_payload_in(self, s, author_id: int, content_id: int, payload: dict, source_chat_id: int,
+                                 source_message_ids: list[int], *, new_revision: bool = False) -> int:
+        """``new_revision``: an UNSUBMITTED draft changed (late album component) -> supersede it with a new
+        revision so every preview/confirmation bound to the old revision id becomes stale."""
+        content = self._author_content(s, author_id, content_id)
+        rev = s.get(ContentRevision, content.current_revision_id)
+        if content.status == C_DRAFT and rev.status == R_DRAFT and not new_revision:
+            rev.original_payload_json = json.dumps(payload, ensure_ascii=False)
+            rev.final_payload_json, rev.pack_id, rev.conversion = None, None, None
+            rev.schedule_kind, rev.requested_due_at = None, None
+            rev.source_chat_id, rev.source_message_ids_json = source_chat_id, json.dumps(source_message_ids)
+            rev.preview_message_ids_json = "[]"
+            return rev.id
+        if author_visible(content) == C_REVISION_REQUIRED and rev.status in (R_REJECTED, R_SUBMITTED, R_DRAFT):
+            if rev.status == R_DRAFT and not new_revision:  # unsubmitted revision of the cycle: edit in place
                 rev.original_payload_json = json.dumps(payload, ensure_ascii=False)
                 rev.final_payload_json, rev.pack_id, rev.conversion = None, None, None
                 rev.schedule_kind, rev.requested_due_at = None, None
                 rev.source_chat_id, rev.source_message_ids_json = source_chat_id, json.dumps(source_message_ids)
-                rev.preview_message_ids_json = "[]"
                 return rev.id
-            if content.status in (C_REVISION_REQUIRED, C_CANCELLED) and rev.status in (R_REJECTED, R_SUBMITTED, R_DRAFT):
-                if rev.status == R_DRAFT:  # an unsubmitted revision of the revision cycle: edit in place
-                    rev.original_payload_json = json.dumps(payload, ensure_ascii=False)
-                    rev.final_payload_json, rev.pack_id, rev.conversion = None, None, None
-                    rev.schedule_kind, rev.requested_due_at = None, None
-                    rev.source_chat_id, rev.source_message_ids_json = source_chat_id, json.dumps(source_message_ids)
-                    return rev.id
-                number = (s.scalar(select(func.max(ContentRevision.number)).where(
-                    ContentRevision.content_id == content.id)) or 0) + 1
-                new = ContentRevision(content_id=content.id, number=number, status=R_DRAFT,
-                                      original_payload_json=json.dumps(payload, ensure_ascii=False),
-                                      source_chat_id=source_chat_id,
-                                      source_message_ids_json=json.dumps(source_message_ids))
-                s.add(new)
-                s.flush()
-                content.current_revision_id = new.id
-                content.updated_at = utcnow()
-                return new.id
-            raise StaleAction()
+            if rev.status == R_DRAFT:
+                rev.status = R_SUPERSEDED
+            number = (s.scalar(select(func.max(ContentRevision.number)).where(
+                ContentRevision.content_id == content.id)) or 0) + 1
+            new = ContentRevision(content_id=content.id, number=number, status=R_DRAFT,
+                                  original_payload_json=json.dumps(payload, ensure_ascii=False),
+                                  source_chat_id=source_chat_id,
+                                  source_message_ids_json=json.dumps(source_message_ids))
+            s.add(new)
+            s.flush()
+            content.current_revision_id = new.id
+            content.updated_at = utcnow()
+            return new.id
+        if new_revision and author_visible(content) == C_DRAFT and rev.status == R_DRAFT:
+            rev.status = R_SUPERSEDED
+            new = ContentRevision(content_id=content.id, number=rev.number + 1, status=R_DRAFT,
+                                  original_payload_json=json.dumps(payload, ensure_ascii=False),
+                                  source_chat_id=source_chat_id,
+                                  source_message_ids_json=json.dumps(source_message_ids))
+            s.add(new)
+            s.flush()
+            content.current_revision_id = new.id
+            content.updated_at = utcnow()
+            return new.id
+        raise StaleAction()
 
     def set_pack(self, author_id: int, content_id: int, revision_id: int, pack_id: int | None) -> dict:
         with self.db.tx() as s:
@@ -238,6 +270,11 @@ class ContentService:
             rev.schedule_kind = kind
             rev.requested_due_at = due_at.astimezone(timezone.utc) if kind == "scheduled" else None
 
+    def can_edit(self, author_id: int, content_id: int) -> bool:
+        with self.db.tx() as s:
+            content = self._author_content(s, author_id, content_id)
+            return author_visible(content) in (C_DRAFT, C_REVISION_REQUIRED)
+
     def abandon(self, author_id: int, content_id: int) -> None:
         with self.db.tx() as s:
             content = self._author_content(s, author_id, content_id)
@@ -257,9 +294,9 @@ class ContentService:
             if rev.schedule_kind == "scheduled" and rev.requested_due_at <= now:
                 raise DomainError("past_time")
             silently_cancelled = content.status == C_CANCELLED
-            if content.status not in (C_DRAFT, C_REVISION_REQUIRED) and not silently_cancelled:
+            if author_visible(content) not in (C_DRAFT, C_REVISION_REQUIRED):
                 raise StaleAction()
-            if not targets and not silently_cancelled:
+            if not targets:  # identical for cancelled content: no oracle
                 raise DomainError("no_eligible_target")
             snapshot = [{"destination_id": d, "chat_id": c} for d, c in targets]
             rev.target_snapshot_json = json.dumps(snapshot)
@@ -345,17 +382,6 @@ class ContentService:
             content_approved(s, content, rev)
             return C_APPROVED
 
-    def mark_awaiting_new_time(self, content_id: int) -> int | None:
-        """Used by the handoff when an approved schedule expired before Sender accepted it."""
-        with self.db.tx() as s:
-            content = s.get(Content, content_id)
-            if content is None or content.status != C_APPROVED:
-                return None
-            content.status, content.updated_at = C_AWAITING_NEW_TIME, utcnow()
-            content.due_override_kind = content.due_override_at = None
-            audit(s, None, "content.expired_before_handoff", "content", content.id)
-            return content.author_telegram_id
-
     def record_review_message(self, revision_id: int, admin_id: int, chat_id: int, preview_ids: list[int],
                               card_id: int | None) -> None:
         with self.db.tx() as s:
@@ -371,15 +397,9 @@ class ContentService:
     def cancel(self, admin_telegram_id: int, content_id: int) -> bool:
         with self.db.tx() as s:
             content = s.get(Content, content_id)
-            if content is None or content.status in (C_CANCELLED, C_ABANDONED, C_DRAFT):
+            if content is None:
                 return False
-            previous = content.status
-            content.author_visible_status = previous
-            content.status, content.cancelled_at, content.cancelled_by = C_CANCELLED, utcnow(), admin_telegram_id
-            content.updated_at = content.cancelled_at
-            audit(s, admin_telegram_id, "content.cancel", "content", content.id, before=previous)
-            content_cancelled(s, content, admin_telegram_id)
-            return True
+            return silent_cancel(s, content, admin_telegram_id, "admin")
 
     # ---- lists ---------------------------------------------------------------------------------
     def author_list(self, author_id: int, code: str, page: int) -> Page[ContentView]:
@@ -407,6 +427,40 @@ class ContentService:
         with self.db.tx() as s:
             rev = s.get(ContentRevision, revision_id)
             return json.loads(rev.target_snapshot_json or "[]") if rev else []
+
+
+CANCELLABLE_CONTENT = (C_PENDING_REVIEW, C_REVISION_REQUIRED, C_AWAITING_NEW_TIME, C_APPROVED)
+
+
+def silent_cancel(s, content: Content, actor: int | None, reason: str) -> bool:
+    """Silently cancel one content item inside the caller's transaction (no network, no author notice).
+
+    The author keeps seeing the lifecycle state they last saw (``author_visible_status``)."""
+    if content.status not in CANCELLABLE_CONTENT:
+        return False
+    previous = content.status
+    content.author_visible_status = previous
+    content.status, content.cancelled_at, content.cancelled_by = C_CANCELLED, utcnow(), actor
+    content.cancel_reason = reason
+    content.updated_at = content.cancelled_at
+    audit(s, actor, "content.cancel", "content", content.id, before=previous, reason=reason)
+    content_cancelled(s, content, actor)
+    return True
+
+
+def _cancel_author_content(s, content_admin_id: int, new_status: str, actor: int) -> None:
+    """Content Admin deactivated/archived: cancel ALL their unsent publications (review, approved,
+    scheduled, accepted by Sender, partially published). Published messages are never touched."""
+    reason = "author_archived" if new_status == "archived" else "author_inactive"
+    rows = s.scalars(select(Content).where(Content.author_id == content_admin_id,
+                                           Content.status.in_(CANCELLABLE_CONTENT))).all()
+    for content in rows:
+        silent_cancel(s, content, actor, reason)
+    audit(s, actor, "content_admin.revocation", "content_admin", content_admin_id, cancelled=len(rows),
+          reason=reason)
+
+
+on_author_revoked(_cancel_author_content)
 
 
 def parse_due(kind: str, due: datetime | None) -> datetime | None:
