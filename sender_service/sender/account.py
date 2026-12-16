@@ -83,6 +83,10 @@ class AccountMonitor:
                 LOGGER.warning("account check failed: %s", type(exc).__name__)
             return self.status
 
+    def mark_unavailable(self, code: str) -> None:
+        """A send reported the session unusable: stop dispatching until the next successful check."""
+        self._set(AccountStatus(False, False, self.status.account_matches, self.status.premium, code))
+
     async def fresh(self, max_age_seconds: float | None = None) -> AccountStatus:
         max_age = self.interval if max_age_seconds is None else max_age_seconds
         checked = self.status.checked_at
