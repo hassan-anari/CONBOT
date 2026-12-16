@@ -14,7 +14,7 @@ from conbot.bot.filters import MainAdminOnly
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import ReviewFlow
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, markup
+from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, UiTheme, button, empty, icons, markup, titled
 from conbot.errors import DomainError, StaleAction
 from conbot.formatting import copy_id, fa, h, tehran_datetime
 from conbot.models import C_PENDING_REVIEW
@@ -26,14 +26,18 @@ router = Router(name="review")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
 
-register_main_admin_entry(40, lambda app: button(app.theme, texts.BTN_REVIEW_QUEUE, JobCb(a="rq").pack(),
-                                                 icon="review", style=PRIMARY))
+async def _menu(message, app, actor, state) -> None:
+    await show_queue(message, app, 1)
 
 
-def card_text(view) -> str:
+register_main_admin_entry(40, "review", texts.BTN_REVIEW_QUEUE, "review", _menu)
+
+
+def card_text(view, app=None) -> str:
     when = tehran_datetime(view.due_at) if view.schedule_kind == "scheduled" and view.due_at else texts.WHEN_IMMEDIATE
     return texts.REVIEW_CARD.format(id=fa(view.id), rev=fa(view.revision_number), author=h(view.author_name),
-                                    uid=copy_id(view.author_telegram_id), when=when)
+                                    uid=copy_id(view.author_telegram_id), when=when,
+                                    **icons(app.theme if app is not None else UiTheme()))
 
 
 def card_keyboard(app, view):
@@ -46,7 +50,7 @@ def card_keyboard(app, view):
 async def send_card(bot: Bot, app, admin_id: int, view) -> None:
     _original, final = app.content.revision_payloads(view.revision_id)
     preview_ids = await send_payload(bot, admin_id, final)
-    card = await bot.send_message(admin_id, card_text(view), reply_markup=card_keyboard(app, view))
+    card = await bot.send_message(admin_id, card_text(view, app), reply_markup=card_keyboard(app, view))
     app.content.record_review_message(view.revision_id, admin_id, admin_id, preview_ids, card.message_id)
 
 
@@ -134,14 +138,19 @@ async def reject_reason(message: Message, bot: Bot, actor: Actor, app, state: FS
 
 @router.callback_query(JobCb.filter(F.a == "rq"))
 async def review_queue(callback: CallbackQuery, callback_data: JobCb, app) -> None:
-    result = app.content.admin_list((C_PENDING_REVIEW,), callback_data.p)
+    await callback.answer()
+    await show_queue(callback, app, callback_data.p)
+
+
+async def show_queue(event, app, page: int) -> None:
+    result = app.content.admin_list((C_PENDING_REVIEW,), page)
     rows = [[button(app.theme, fa(f"#{v.id} — {v.author_name} — نسخه {v.revision_number}"),
                     JobCb(a="ro", id=v.id).pack())] for v in result.items]
     rows.append(pager_row(app, lambda p: JobCb(a="rq", p=p).pack(), result.page, result.pages))
     rows.append(back_home_row(app))
-    body = texts.REVIEW_QUEUE_TITLE + ("\n" + texts.EMPTY_LIST if not result.items else "")
-    await callback.answer()
-    await respond(callback, body, markup(rows))
+    body = titled(app.theme, "review", texts.REVIEW_QUEUE_TITLE_PLAIN)
+    body += "\n" + (empty(app) if not result.items else fa(texts.PAGE.format(page=result.page, pages=result.pages)))
+    await respond(event, body, markup(rows))
 
 
 @router.callback_query(JobCb.filter(F.a == "ro"))

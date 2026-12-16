@@ -1,14 +1,19 @@
 """Button construction with semantic icons and restrained Bot API styles.
 
 Icons resolve as: active UI pack custom emoji -> default UI pack -> ordinary Unicode.
-Styles: primary (navigation/selection), success (confirm), danger (reject/cancel/destructive),
-None (ordinary). No arbitrary colors; the Telegram client decides actual rendering.
+Semantic color policy (owner-approved, centralized here):
+- static / navigational buttons (menus, home, back, pages, refresh, details): NO style (Telegram default);
+- stateful selection: selected = ``primary``, unselected = default (``select_button``);
+- operations: confirm/approve/submit = ``success``; reject/delete/destructive/cancellation = ``danger``;
+  ``primary`` only for a meaningful operation, never as decoration.
+No arbitrary colors; only the Bot API ``style`` values; the Telegram client decides actual rendering.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 PRIMARY = "primary"
 SUCCESS = "success"
@@ -46,6 +51,13 @@ SEMANTIC_ICONS: dict[str, tuple[str, ...]] = {
     "refresh": ("🔄", "🔃", "♻️"),
     "builder": ("🧩", "🛠", "🎨"),
     "search": ("🔍", "🔎", "👀"),
+    "label": ("🏷", "🔖", "📌"),
+    "type": ("📋", "🗂", "📑"),
+    "id": ("🔑", "🆔", "#️⃣"),
+    "info": ("ℹ️", "📄", "📃"),
+    "user": ("👤", "🧑", "🙂"),
+    "warning": ("⚠️", "❗", "🚨"),
+    "link": ("🔗", "🌐", "📎"),
 }
 
 
@@ -85,12 +97,80 @@ def button(theme: UiTheme, text: str, callback_data: str, *, icon: str | None = 
     return InlineKeyboardButton(**kwargs)
 
 
+def select_button(theme: UiTheme, text: str, callback_data: str, selected: bool, *,
+                  icon_custom_emoji_id: str | None = None) -> InlineKeyboardButton:
+    """Multi-select control: the selected state is a visible style change (primary), unselected is default.
+    A check mark is also prefixed so the state stays readable on clients that ignore button styles."""
+    kwargs: dict = {"text": f"✓ {text}" if selected else text, "callback_data": callback_data}
+    if selected:
+        kwargs["style"] = PRIMARY
+    if icon_custom_emoji_id:
+        kwargs["icon_custom_emoji_id"] = icon_custom_emoji_id
+    return InlineKeyboardButton(**kwargs)
+
+
+def icon_html(theme: UiTheme, key: str) -> str:
+    """Semantic UI icon for SYSTEM message bodies (never for user-authored content): a custom emoji from
+    the active Bot UI pack as an HTML ``tg-emoji`` entity, else the ordinary Unicode fallback."""
+    char = theme.unicode_icon(key)
+    custom = theme.custom_icon(key)
+    if custom and custom.isdigit():
+        return f'<tg-emoji emoji-id="{custom}">{char}</tg-emoji>'
+    return char
+
+
+def icons(app_or_theme) -> dict[str, str]:
+    """``{i_<key>: icon}`` for formatting system templates (values are trusted HTML)."""
+    theme = getattr(app_or_theme, "theme", app_or_theme)
+    return {f"i_{key}": icon_html(theme, key) for key in SEMANTIC_ICONS}
+
+
+def titled(theme: UiTheme, key: str, title: str) -> str:
+    """``<icon> <b>title</b>``; ``title`` must already be escaped HTML."""
+    return f"{icon_html(theme, key)} <b>{title}</b>"
+
+
+def line(theme: UiTheme, key: str, label: str, value: str) -> str:
+    """One detail-card line ``<icon> label: value`` (value already escaped)."""
+    return f"{icon_html(theme, key)} {label}: {value}"
+
+
+def empty(app_or_theme) -> str:
+    """Empty-state line with its semantic icon."""
+    from conbot.bot import texts
+
+    theme = getattr(app_or_theme, "theme", app_or_theme)
+    return f"{icon_html(theme, 'search')} {texts.EMPTY_LIST}"
+
+
+_TG_EMOJI = re.compile(r'<tg-emoji emoji-id="\d+">(.*?)</tg-emoji>', re.S)
+
+
+def strip_tg_emoji(text: str) -> str:
+    """Fallback rendering of a system message without custom emoji (ordinary emoji kept)."""
+    return _TG_EMOJI.sub(lambda m: m.group(1), text)
+
+
 def markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[row for row in rows if row])
 
 
-def strip_custom_icons(keyboard: InlineKeyboardMarkup, theme: UiTheme) -> InlineKeyboardMarkup:
-    """Graceful fallback when Telegram rejects icon_custom_emoji_id: Unicode prefix instead."""
+def strip_custom_icons(keyboard, theme: UiTheme):
+    """Graceful fallback when Telegram rejects icon_custom_emoji_id: Unicode prefix instead (Inline and
+    Reply Keyboards; a Reply button's label text is kept so menu routing still matches it)."""
+    if isinstance(keyboard, ReplyKeyboardMarkup):
+        rows = []
+        for row in keyboard.keyboard:
+            new_row = []
+            for b in row:
+                if isinstance(b, KeyboardButton) and b.icon_custom_emoji_id:
+                    key = next((k for k, v in {**theme.fallback, **theme.active}.items()
+                                if v == b.icon_custom_emoji_id), None)
+                    prefix = theme.unicode_icon(key) if key else "•"
+                    b = b.model_copy(update={"icon_custom_emoji_id": None, "text": f"{prefix} {b.text}"})
+                new_row.append(b)
+            rows.append(new_row)
+        return keyboard.model_copy(update={"keyboard": rows})
     rows = []
     for row in keyboard.inline_keyboard:
         new_row = []

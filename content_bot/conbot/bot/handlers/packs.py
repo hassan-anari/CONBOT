@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 
 from conbot.bot import texts
 from conbot.bot.cb import BuildCb, Nav, PackCb
@@ -12,7 +12,18 @@ from conbot.bot.handlers.admin_management import error_text
 from conbot.bot.menus import back_home_row, pager_row, register_main_admin_entry
 from conbot.bot.middlewares import respond
 from conbot.bot.states import BuildFlow, PackReg
-from conbot.bot.ui import DANGER, PRIMARY, SUCCESS, button, markup
+from conbot.bot.ui import (
+    DANGER,
+    PRIMARY,
+    SUCCESS,
+    button,
+    empty,
+    icon_html,
+    icons,
+    markup,
+    select_button,
+    titled,
+)
 from conbot.emoji import samples_html, tg_emoji
 from conbot.errors import DomainError
 from conbot.formatting import fa, h
@@ -25,8 +36,11 @@ router = Router(name="packs")
 router.message.filter(MainAdminOnly())
 router.callback_query.filter(MainAdminOnly())
 
-register_main_admin_entry(10, lambda app: button(app.theme, texts.BTN_PACKS, PackCb(a="l").pack(),
-                                                 icon="packs", style=PRIMARY))
+async def _menu(message, app, actor, state) -> None:
+    await show_list(message, app)
+
+
+register_main_admin_entry(20, "packs", texts.BTN_PACKS, "packs", _menu)
 DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 
 
@@ -57,7 +71,8 @@ async def show_pack(event, app, pack_id: int, note: str | None = None) -> None:
     body = texts.PACK_VIEW.format(label=h(v.label), title=h(v.title), kind=texts.KIND_LABELS[v.kind],
                                   count=fa(v.emoji_count), status=texts.PACK_STATUS[v.status],
                                   default=texts.YES if v.is_default else texts.NO, link=h(v.link),
-                                  samples=samples_html(app.packs.samples(v.id, 10)))
+                                  samples=samples_html(app.packs.samples(v.id, 10)), **icons(app),
+                                  status_icon=icon_html(app.theme, "on" if v.status == PACK_ACTIVE else "off"))
     if note:
         body = f"{note}\n\n{body}"
     rows = []
@@ -70,7 +85,7 @@ async def show_pack(event, app, pack_id: int, note: str | None = None) -> None:
     if v.status != PACK_REMOVED:
         rows.append([button(app.theme, texts.BTN_RENAME, PackCb(a="rn", id=v.id).pack(), icon="edit"),
                      button(app.theme, texts.BTN_REMOVE, PackCb(a="rm", id=v.id).pack(), icon="delete", style=DANGER)])
-    rows.append([button(app.theme, texts.BTN_BACK, PackCb(a="l").pack(), icon="back", style=PRIMARY)])
+    rows.append([button(app.theme, texts.BTN_BACK, PackCb(a="l").pack(), icon="back")])
     await respond(event, body, markup(rows))
 
 
@@ -166,7 +181,7 @@ async def pack_remove_request(callback: CallbackQuery, callback_data: PackCb, ap
     await callback.answer()
     await respond(callback, texts.PACK_REMOVE_CONFIRM, markup([[
         button(app.theme, texts.BTN_REMOVE, PackCb(a="rmy", id=callback_data.id).pack(), icon="delete", style=DANGER),
-        button(app.theme, texts.BTN_CANCEL, PackCb(a="v", id=callback_data.id).pack(), icon="back", style=PRIMARY)]]))
+        button(app.theme, texts.BTN_CANCEL, PackCb(a="v", id=callback_data.id).pack(), icon="back")]]))
 
 
 @router.callback_query(PackCb.filter(F.a == "rmy"))
@@ -201,80 +216,170 @@ async def pack_rename(message: Message, actor: Actor, app, state: FSMContext) ->
     await show_pack(message, app, int(data["pack_id"]), note=texts.DONE)
 
 
-# ---- builder -------------------------------------------------------------------------------
-@router.callback_query(BuildCb.filter(F.a == "new"))
-async def builder_new(callback: CallbackQuery, app) -> None:
-    await callback.answer()
-    await respond(callback, texts.BUILDER_KIND, markup([
-        [button(app.theme, texts.BTN_ADAPTIVE, BuildCb(a="k", n=1).pack(), style=PRIMARY),
-         button(app.theme, texts.BTN_NON_ADAPTIVE, BuildCb(a="k", n=0).pack(), style=PRIMARY)],
-        [button(app.theme, texts.BTN_BACK, PackCb(a="l").pack(), icon="back")]]))
+# ---- builder (F04 direct source links + U10 direct custom emoji selection) ------------------------
+def _source_lines(state) -> str:
+    if not state.sources:
+        return texts.BUILDER_NO_SOURCES
+    return "\n".join(texts.BUILDER_SOURCE_LINE.format(title=h(title), name=h(name), count=fa(count))
+                     for name, title, count in state.sources)
 
 
-@router.callback_query(BuildCb.filter(F.a == "k"))
-async def builder_kind(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
-    state = app.builder.start(actor.telegram_user_id, "adaptive" if callback_data.n == 1 else "non_adaptive")
-    await callback.answer()
-    await show_sources(callback, app, actor, state.id, 1)
+def _kind(state) -> str:
+    return texts.KIND_LABELS.get(state.kind, texts.KIND_UNSET)
 
 
-async def show_sources(event, app, actor: Actor, build_id: int, page: int) -> None:
+async def show_sources(event, app, actor: Actor, build_id: int, note: str | None = None) -> None:
     state = app.builder.get(actor.telegram_user_id, build_id)
-    result = app.packs.list("a", page, kind=state.kind)
-    rows = [[button(app.theme, p.label, BuildCb(a="ts", id=build_id, n=p.id, p=result.page).pack(),
-                    icon="confirm" if p.id in state.sources else None,
-                    style=SUCCESS if p.id in state.sources else None)] for p in result.items]
-    rows.append(pager_row(app, lambda p: BuildCb(a="src", id=build_id, p=p).pack(), result.page, result.pages))
+    body = texts.BUILDER_SOURCES_SCREEN.format(icon=icon_html(app.theme, "builder"), kind=_kind(state),
+                                               sources=_source_lines(state))
+    if note:
+        body = f"{note}\n\n{body}"
+    rows = [[button(app.theme, texts.BTN_FROM_LIBRARY, BuildCb(a="lib", id=build_id, p=1).pack(), icon="packs")]]
+    for name, title, _count in state.sources:
+        rows.append([button(app.theme, texts.BTN_REMOVE_SOURCE.format(title=title[:40]),
+                            BuildCb(a="rm", id=build_id, n=_source_index(state, name)).pack(), icon="delete")])
     if state.sources:
-        rows.append([button(app.theme, texts.BTN_SOURCES_DONE, BuildCb(a="pg", id=build_id, p=1).pack(), icon="next",
-                            style=PRIMARY)])
+        rows.append([button(app.theme, texts.BTN_SOURCES_DONE, BuildCb(a="pg", id=build_id, p=1).pack(), icon="next")])
     rows.append([button(app.theme, texts.BTN_CANCEL, BuildCb(a="ab", id=build_id).pack(), icon="cancel", style=DANGER)])
-    body = texts.BUILDER_SOURCES.format(kind=texts.KIND_LABELS[state.kind])
-    if not result.items:
-        body += "\n" + texts.EMPTY_LIST
     await respond(event, body, markup(rows))
 
 
-@router.callback_query(BuildCb.filter(F.a == "src"))
-async def builder_sources(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+def _source_index(state, name: str) -> int:
+    return [n for n, _t, _c in state.sources].index(name)
+
+
+@router.callback_query(BuildCb.filter(F.a == "new"))
+async def builder_new(callback: CallbackQuery, actor: Actor, app, state: FSMContext) -> None:
+    from conbot.bot.handlers.common import reset_workflow
+
+    await reset_workflow(app, actor, state)
+    build = app.builder.start(actor.telegram_user_id)
+    await state.set_state(BuildFlow.waiting_links)
+    await state.update_data(build_id=build.id)
     await callback.answer()
-    await show_sources(callback, app, actor, callback_data.id, callback_data.p)
+    await show_sources(callback, app, actor, build.id)
 
 
-@router.callback_query(BuildCb.filter(F.a == "ts"))
-async def builder_toggle_source(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+async def _current_build(state: FSMContext, build_id: int) -> bool:
+    data = await state.get_data()
+    return data.get("build_id") is not None and int(data["build_id"]) == int(build_id)
+
+
+@router.message(BuildFlow.waiting_links)
+async def builder_links(message: Message, bot: Bot, actor: Actor, app, state: FSMContext) -> None:
+    data = await state.get_data()
+    build_id = int(data["build_id"])
     try:
-        app.builder.toggle_source(actor.telegram_user_id, callback_data.id, callback_data.n)
+        report = await app.builder.add_links(bot, actor.telegram_user_id, build_id, message.text or "")
+    except DomainError as exc:
+        await message.answer(error_text(exc))
+        return
+    notes = [f"{icon_html(app.theme, 'done')} " + texts.BUILDER_ADDED.format(name=h(n), count=fa(c))
+             for n, c in report.added]
+    notes += [f"{icon_html(app.theme, 'off')} " + texts.BUILDER_LINK_ERROR.format(
+        link=h(link[:64]), error=texts.ERRORS.get(code, code)) for link, code in report.errors]
+    await show_sources(message, app, actor, build_id, "\n".join(notes) or None)
+
+
+@router.callback_query(BuildCb.filter(F.a == "src"))
+async def builder_sources(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app,
+                          state: FSMContext) -> None:
+    current = app.builder.get(actor.telegram_user_id, callback_data.id)
+    if current.status != "draft":
+        await callback.answer(texts.STALE)
+        return
+    await state.set_state(BuildFlow.waiting_links)
+    await state.update_data(build_id=callback_data.id)
+    await callback.answer()
+    await show_sources(callback, app, actor, callback_data.id)
+
+
+@router.callback_query(BuildCb.filter(F.a == "rm"))
+async def builder_remove_source(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+    current = app.builder.get(actor.telegram_user_id, callback_data.id)
+    names = [n for n, _t, _c in current.sources]
+    if not 0 <= callback_data.n < len(names):
+        await callback.answer(texts.STALE)
+        return
+    try:
+        app.builder.remove_source(actor.telegram_user_id, callback_data.id, names[callback_data.n])
     except DomainError as exc:
         await callback.answer(error_text(exc))
         return
+    await callback.answer(texts.DONE)
+    await show_sources(callback, app, actor, callback_data.id)
+
+
+@router.callback_query(BuildCb.filter(F.a == "lib"))
+async def builder_library(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+    current = app.builder.get(actor.telegram_user_id, callback_data.id)
+    kind = current.kind if current.kind in ("adaptive", "non_adaptive") else None
+    result = app.packs.list("a", callback_data.p, kind=kind)
+    used = {n.lower() for n, _t, _c in current.sources}
+    rows = [[select_button(app.theme, p.label, BuildCb(a="ls", id=callback_data.id, n=p.id, p=result.page).pack(),
+                           p.short_name.lower() in used)] for p in result.items]
+    rows.append(pager_row(app, lambda p: BuildCb(a="lib", id=callback_data.id, p=p).pack(), result.page, result.pages))
+    rows.append([button(app.theme, texts.BTN_BACK, BuildCb(a="src", id=callback_data.id).pack(), icon="back")])
+    body = titled(app.theme, "packs", texts.BUILDER_LIBRARY_TITLE)
+    if not result.items:
+        body += "\n" + empty(app)
     await callback.answer()
-    await show_sources(callback, app, actor, callback_data.id, callback_data.p)
+    await respond(callback, body, markup(rows))
 
 
-async def show_selection(event, app, actor: Actor, build_id: int, page: int) -> None:
+@router.callback_query(BuildCb.filter(F.a == "ls"))
+async def builder_library_pick(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+    try:
+        current = app.builder.get(actor.telegram_user_id, callback_data.id)
+        pack = app.packs.get(callback_data.n)
+        names = [n.lower() for n, _t, _c in current.sources]
+        if pack.short_name.lower() in names:
+            app.builder.remove_source(actor.telegram_user_id, callback_data.id,
+                                      current.sources[names.index(pack.short_name.lower())][0])
+        else:
+            app.builder.add_library_pack(actor.telegram_user_id, callback_data.id, callback_data.n)
+    except DomainError as exc:
+        await callback.answer(error_text(exc))
+        return
+    await builder_library(callback, BuildCb(a="lib", id=callback_data.id, p=callback_data.p), actor, app)
+
+
+def selection_view(app, actor: Actor, build_id: int, page: int):
+    """Each button IS the source custom emoji (icon_custom_emoji_id = the entry's own custom emoji id, never a
+    UI-pack icon); its Unicode emoji is the text, so a client without custom-emoji buttons still shows which
+    entry it is. Callback data carries the stable entry id, never the displayed text or page position."""
     state = app.builder.get(actor.telegram_user_id, build_id)
     items, pages = app.builder.candidates(actor.telegram_user_id, build_id, page)
     page = min(max(1, page), pages)
-    lines = []
-    toggles = []
-    for index, item in enumerate(items, start=1):
-        mark = "✅" if item.id in state.selected else "▫️"
-        lines.append(f"{mark} {_num(index)}. {tg_emoji(item.custom_emoji_id, item.emoji or '⭐')}")
-        toggles.append(button(app.theme, _num(index), BuildCb(a="te", id=build_id, n=item.id, p=page).pack(),
-                              style=SUCCESS if item.id in state.selected else None))
+    selected = set(state.selected)
+    toggles = [select_button(app.theme, item.emoji or "⭐", BuildCb(a="te", id=build_id, n=item.id, p=page).pack(),
+                             item.id in selected, icon_custom_emoji_id=item.custom_emoji_id) for item in items]
     rows = [toggles[i:i + 5] for i in range(0, len(toggles), 5)]
     rows.append(pager_row(app, lambda p: BuildCb(a="pg", id=build_id, p=p).pack(), page, pages))
     rows.append([button(app.theme, texts.BTN_BACK, BuildCb(a="src", id=build_id).pack(), icon="back"),
                  button(app.theme, texts.BTN_SELECTION_DONE, BuildCb(a="nx", id=build_id).pack(), icon="next",
-                        style=PRIMARY)])
-    body = texts.BUILDER_PAGE.format(count=fa(len(state.selected)), lines="\n".join(lines),
+                        style=SUCCESS)])
+    rows.append([button(app.theme, texts.BTN_CANCEL, BuildCb(a="ab", id=build_id).pack(), icon="cancel", style=DANGER)])
+    on_page = sorted({item.source_title or item.source_name for item in items})
+    body = texts.BUILDER_PAGE.format(icon=icon_html(app.theme, "builder"), count=fa(len(state.selected)),
+                                     sources=h("، ".join(on_page)),
                                      page=fa(texts.PAGE.format(page=page, pages=pages)))
-    await respond(event, body, markup(rows))
+    return body, markup(rows)
+
+
+async def show_selection(event, app, actor: Actor, build_id: int, page: int) -> None:
+    body, keyboard = selection_view(app, actor, build_id, page)
+    await respond(event, body, keyboard)
 
 
 @router.callback_query(BuildCb.filter(F.a == "pg"))
-async def builder_page(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app) -> None:
+async def builder_page(callback: CallbackQuery, callback_data: BuildCb, actor: Actor, app, state: FSMContext) -> None:
+    current = app.builder.get(actor.telegram_user_id, callback_data.id)
+    if not current.sources:
+        await callback.answer(texts.ERRORS["no_sources"])
+        return
+    if await state.get_state() == BuildFlow.waiting_links.state:
+        await state.set_state(None)  # links are no longer expected; the build itself stays durable
     await callback.answer()
     await show_selection(callback, app, actor, callback_data.id, callback_data.p)
 
@@ -299,10 +404,11 @@ async def next_step(event, app, actor: Actor, build_id: int, state: FSMContext) 
     unresolved = app.builder.unresolved(actor.telegram_user_id, build_id)
     if unresolved:
         emoji, options = next(iter(unresolved.items()))
-        lines = "\n".join(f"{_num(i)}. {tg_emoji(cid, emoji)}" for i, (_eid, cid) in enumerate(options, start=1))
-        rows = [[button(app.theme, _num(i), BuildCb(a="rs", id=build_id, n=eid).pack(), style=PRIMARY)
-                 for i, (eid, _cid) in enumerate(options, start=1)]]
+        rows = [[InlineKeyboardButton(text=emoji or "⭐", icon_custom_emoji_id=cid,
+                                      callback_data=BuildCb(a="rs", id=build_id, n=eid).pack())
+                 for eid, cid in options]]
         rows.append([button(app.theme, texts.BTN_BACK, BuildCb(a="pg", id=build_id, p=1).pack(), icon="back")])
+        lines = " ".join(tg_emoji(cid, emoji) for _eid, cid in options)
         await respond(event, texts.BUILDER_CONFLICT.format(emoji=h(emoji), lines=lines), markup(rows))
         return
     if not current.title:
@@ -323,7 +429,7 @@ async def show_build_preview(event, app, actor: Actor, build_id: int) -> None:
     current = app.builder.get(actor.telegram_user_id, build_id)
     selected = app.builder.selected_rows(actor.telegram_user_id, build_id)
     name = full_set_name(current.short_name or "", app.services.get("bot_username", "bot"))
-    body = texts.BUILDER_PREVIEW.format(title=h(current.title), name=h(name), kind=texts.KIND_LABELS[current.kind],
+    body = texts.BUILDER_PREVIEW.format(title=h(current.title), name=h(name), kind=_kind(current),
                                         count=fa(len(selected)), samples=samples_html(selected[:BUILDER_PAGE]))
     await respond(event, body, markup([
         [button(app.theme, texts.BTN_CREATE, BuildCb(a="go", id=build_id).pack(), icon="confirm", style=SUCCESS)],
@@ -371,12 +477,13 @@ async def builder_short_name(message: Message, bot: Bot, actor: Actor, app, stat
     except DomainError as exc:
         await message.answer(error_text(exc))
         return
-    await state.clear()
+    await state.set_state(None)
     await show_build_preview(message, app, actor, int(data["build_id"]))
 
 
 @router.callback_query(BuildCb.filter(F.a.in_({"go", "rt"})))
-async def builder_create(callback: CallbackQuery, callback_data: BuildCb, bot: Bot, actor: Actor, app) -> None:
+async def builder_create(callback: CallbackQuery, callback_data: BuildCb, bot: Bot, actor: Actor, app,
+                         state: FSMContext) -> None:
     await callback.answer(texts.BUILDER_CREATING)
     try:
         result = await app.builder.create(bot, actor.telegram_user_id, callback_data.id)
@@ -384,8 +491,13 @@ async def builder_create(callback: CallbackQuery, callback_data: BuildCb, bot: B
         await respond(callback, error_text(exc), markup([back_home_row(app)]))
         return
     if result.status == "created" and result.result_pack_id:
+        await state.clear()  # S02: the builder workflow is complete
         view = app.packs.get(result.result_pack_id)
-        await show_pack(callback, app, view.id, note=texts.BUILDER_CREATED.format(link=h(pack_link(view.short_name))))
+        await show_pack(callback, app, view.id, note=f"{icon_html(app.theme, 'done')} " +
+                        texts.BUILDER_CREATED.format(link=h(pack_link(view.short_name))))
+        return
+    if result.status == "abandoned":
+        await callback.answer(texts.STALE)
         return
     await respond(callback, texts.BUILDER_FAILED.format(code=h(result.last_error or "")), markup([
         [button(app.theme, texts.BTN_RETRY, BuildCb(a="rt", id=callback_data.id).pack(), icon="refresh", style=PRIMARY)],

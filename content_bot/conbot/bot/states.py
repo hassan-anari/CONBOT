@@ -19,6 +19,7 @@ class PackReg(StatesGroup):
 
 
 class BuildFlow(StatesGroup):
+    waiting_links = State()
     waiting_title = State()
     waiting_short_name = State()
 

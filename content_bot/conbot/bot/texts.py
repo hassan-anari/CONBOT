@@ -6,8 +6,26 @@ ALREADY_HANDLED = "این مورد قبلاً رسیدگی شده است."
 STALE = "این دکمه دیگر معتبر نیست."
 DENIED = "اجازه این کار را ندارید."
 CANCELLED_FLOW = "لغو شد."
-MAIN_ADMIN_HOME = "منوی مدیر اصلی"
+MAIN_ADMIN_HOME = "پنل مدیریت محتوا"
 CONTENT_ADMIN_HOME = "منوی مدیر محتوا"
+MAIN_ADMIN_HOME_INTRO = ("{icon} <b>پنل مدیریت محتوا</b>\n\n"
+                         "از منوی پایین می‌توانید مقصدها، مدیران محتوا و پک‌های ایموجی را مدیریت کنید.\n"
+                         "صف بررسی و کارهای جاری برای رسیدگی به محتوا و ارسال‌ها در دسترس است و "
+                         "تاریخچه ارسال و وضعیت سیستم را نیز از همین منو ببینید.")
+CONTENT_ADMIN_HOME_INTRO = ("{icon} <b>منوی مدیر محتوا</b>\n\n"
+                            "برای شروع «محتوای جدید» را بزنید و محتوا را بفرستید: متن، عکس، ویدیو، سند، صدا، ویس، "
+                            "گیف، استیکر، ویدیو مسیج یا آلبوم.\n"
+                            "سپس یک پک ایموجی (یا بدون تبدیل) انتخاب کنید، پیش‌نمایش را ببینید و انتشار فوری یا "
+                            "زمان‌بندی را برگزینید.\n"
+                            "پس از ثبت، محتوا بسته به تنظیمات بررسی یا مستقیماً پذیرفته می‌شود؛ ثبت به معنای انتشار "
+                            "قطعی نیست.\n"
+                            "محتوای نیازمند اصلاح و سایر محتواهای شما از همین منو در دسترس است.")
+MENU_PLACEHOLDER = "از منو انتخاب کنید"
+NOTHING_TO_CANCEL = "عملیات فعالی برای لغو وجود ندارد."
+HINT_HOME_CONTENT = "برای ارسال محتوای جدید، ابتدا «محتوای جدید» را از منو بزنید."
+HINT_HOME_ADMIN = "لطفاً یکی از بخش‌های منو را انتخاب کنید."
+HINT_IN_WORKFLOW = ("این پیام در مرحله فعلی پذیرفته نمی‌شود. با دکمه‌های پیام قبلی ادامه دهید، "
+                    "یا با /cancel انصراف دهید و از منو دوباره شروع کنید.")
 SYSTEM_STATUS_TITLE = "وضعیت سیستم"
 STATUS_OK = "سالم"
 STATUS_FAIL = "ناموفق"
@@ -47,7 +65,8 @@ ADMINS_TITLE = "<b>مدیران محتوا</b> — {filter}"
 ADMIN_ASK_ID = "شناسه عددی تلگرام مدیر محتوا را بفرستید."
 ADMIN_ASK_NAME = "نام نمایشی این مدیر محتوا را بفرستید."
 ADMIN_CREATED = "مدیر محتوا ثبت شد."
-ADMIN_VIEW = ("<b>{name}</b>\nشناسه: {uid}\nوضعیت: {status}\nحالت: {mode}\nتعداد مقصد: {count}")
+ADMIN_VIEW = ("{i_user} <b>اطلاعات مدیر محتوا</b>\n\n{i_label} نام: {name}\n{i_id} شناسه: {uid}\n"
+              "{status_icon} وضعیت: {status}\n{i_settings} حالت: {mode}\n{i_destinations} تعداد مقصد: {count}")
 ARCHIVE_CONFIRM = "آیا از بایگانی مطمئن هستید؟ این کار بازگشت‌پذیر نیست."
 MODE_CHANGED = "حالت تغییر کرد (فقط برای محتوای جدید)."
 
@@ -62,8 +81,9 @@ RIGHT_ADMIN_NO_POST = "مدیر است اما دسترسی ارسال ندارد
 RIGHT_NONE = "دسترسی کافی ندارد ❌"
 RIGHT_UNKNOWN = "قابل بررسی نیست ❌"
 DEST_CREATED = "مقصد ثبت شد. اکنون مدیران محتوا را تخصیص دهید."
-DEST_VIEW = ("<b>{label}</b>\nعنوان: {title}\nنوع: {type}\nشناسه: {chat_id}\nوضعیت: {status}\n"
-             "مدیران تخصیص‌یافته: {count}")
+DEST_VIEW = ("{i_destinations} <b>اطلاعات مقصد</b>\n\n{label_line}{i_label} عنوان: {title}\n{i_type} نوع: {type}\n"
+             "{i_id} شناسه: {chat_id}\n{status_icon} وضعیت: {status}\n{i_admins} مدیران تخصیص‌یافته: {count}")
+DEST_LABEL_LINE = "{i_label} برچسب داخلی: {label}\n"
 DEST_ASK_LABEL = "برچسب داخلی جدید را بفرستید."
 DEST_REVERIFIED = "دسترسی‌ها دوباره بررسی شد."
 ASSIGN_TITLE_DEST = "<b>تخصیص مدیران به «{label}»</b>\nبرای افزودن/حذف لمس کنید."
@@ -105,8 +125,9 @@ FILTER_PACK = {"a": "فعال", "i": "غیرفعال", "r": "حذف‌شده"}
 PACKS_TITLE = "<b>پک‌های ایموجی</b> — {filter}"
 PACK_ASK_LINK = "لینک پک ایموجی (مثل https://t.me/addemoji/NAME) را بفرستید."
 PACK_PREVIEW = "<b>{title}</b>\nنوع: {kind}\nتعداد: {count}\nنمونه‌ها:\n{samples}"
-PACK_VIEW = ("<b>{label}</b>\nعنوان: {title}\nنوع: {kind}\nتعداد: {count}\nوضعیت: {status}\n"
-             "پیش‌فرض محتوا: {default}\nلینک: {link}\nنمونه‌ها:\n{samples}")
+PACK_VIEW = ("{i_packs} <b>اطلاعات پک ایموجی</b>\n\n{i_label} برچسب: {label}\n{i_info} عنوان: {title}\n"
+             "{i_type} نوع: {kind}\n{i_info} تعداد: {count}\n{status_icon} وضعیت: {status}\n"
+             "{i_confirm} پیش‌فرض محتوا: {default}\n{i_link} لینک: {link}\nنمونه‌ها:\n{samples}")
 PACK_REGISTERED = "پک ثبت شد."
 PACK_REMOVE_CONFIRM = "این پک از فهرست حذف می‌شود (سابقه حفظ می‌شود). ادامه می‌دهید؟"
 PACK_ASK_LABEL = "برچسب داخلی جدید پک را بفرستید."
@@ -114,8 +135,21 @@ YES = "بله"
 NO = "خیر"
 
 BUILDER_KIND = "<b>ساخت پک جدید</b>\nنوع پک را انتخاب کنید. پک‌های تطبیقی و غیرتطبیقی قابل ترکیب نیستند."
-BUILDER_SOURCES = "<b>پک‌های منبع ({kind})</b>\nیک یا چند پک را انتخاب کنید."
-BUILDER_PAGE = "<b>انتخاب ایموجی‌ها</b> — انتخاب‌شده: {count}\n{lines}\n{page}"
+BUILDER_SOURCES_SCREEN = ("{icon} <b>ساخت پک جدید — پک‌های منبع</b>\n"
+                          "لینک یک یا چند پک ایموجی سفارشی را بفرستید (هر لینک در یک خط). می‌توانید بعداً لینک‌های "
+                          "بیشتری اضافه کنید یا از پک‌های ثبت‌شده انتخاب کنید.\n"
+                          "پک‌های منبع در کتابخانه ثبت نمی‌شوند؛ فقط پک نهایی ثبت می‌شود.\n\n"
+                          "نوع: {kind}\n{sources}")
+BUILDER_NO_SOURCES = "هنوز پک منبعی اضافه نشده است."
+BUILDER_SOURCE_LINE = "• {title} (<code>{name}</code>) — {count} ایموجی"
+BUILDER_ADDED = "پک «{name}» با {count} ایموجی اضافه شد."
+BUILDER_LINK_ERROR = "{link}: {error}"
+BUILDER_LIBRARY_TITLE = "انتخاب از پک‌های ثبت‌شده"
+BTN_FROM_LIBRARY = "از پک‌های ثبت‌شده"
+BTN_REMOVE_SOURCE = "حذف منبع: {title}"
+KIND_UNSET = "با اولین پک منبع تعیین می‌شود"
+BUILDER_PAGE = ("{icon} <b>انتخاب ایموجی‌ها</b>\nروی هر ایموجی بزنید تا انتخاب یا لغو شود.\n"
+                "انتخاب‌شده: {count}\nمنبع این صفحه: {sources}\n{page}")
 BUILDER_CONFLICT = ("<b>تداخل نگاشت</b>\nچند ایموجی سفارشی برای «{emoji}» انتخاب شده است.\n"
                     "کدام برای تبدیل استفاده شود؟\n{lines}")
 BUILDER_ASK_TITLE = "عنوان پک جدید را بفرستید (حداکثر ۶۴ نویسه)."
@@ -149,6 +183,10 @@ ERRORS.update({
     "unresolved_conflicts": "ابتدا تداخل‌های نگاشت را رفع کنید.",
     "missing_identity": "عنوان و نام پک لازم است.",
     "build_locked": "این ساخت دیگر قابل ویرایش نیست.",
+    "duplicate_source": "این پک قبلاً به‌عنوان منبع اضافه شده است.",
+    "duplicate_emoji": "این ایموجی قبلاً از منبع دیگری انتخاب شده است.",
+    "too_many_sources": "حداکثر ۲۰ پک منبع مجاز است.",
+    "no_sources": "ابتدا دست‌کم یک پک منبع اضافه کنید.",
     "ui_pack_no_icons": "هیچ آیکون معنایی در این پک یافت نشد.",
 })
 
@@ -188,8 +226,8 @@ SUBMITTED_ACCEPTED = "محتوای شما ثبت شد."  # neutral: not a delive
 NO_TARGET_AUTHOR = "در حال حاضر امکان ثبت این محتوا وجود ندارد. لطفاً بعداً دوباره تلاش کنید."
 NO_TARGET_ADMIN = "⚠️ مدیر محتوا «{name}» محتوایی ثبت کرد اما هیچ مقصد فعال تخصیص‌یافته‌ای ندارد."
 ABANDONED = "پیش‌نویس رها شد."
-REVIEW_CARD = ("<b>بازبینی محتوا #{id}</b> — نسخه {rev}\nنویسنده: {author} {uid}\nزمان درخواستی: {when}\n"
-               "حالت: نیاز به بررسی")
+REVIEW_CARD = ("{i_review} <b>بازبینی محتوا #{id}</b> — نسخه {rev}\n\n{i_user} نویسنده: {author} {uid}\n"
+               "{i_schedule} زمان درخواستی: {when}\n{i_settings} حالت: نیاز به بررسی")
 REVIEW_HANDLED = "\n\n✔️ رسیدگی شد."
 ASK_REASON = "دلیل رد را بنویسید (الزامی)."
 REJECTED_DONE = "رد شد و برای اصلاح به نویسنده بازگشت."
@@ -203,8 +241,9 @@ LIST_TITLES = {"p": "در انتظار بررسی", "r": "نیازمند اصل�
 AUTHOR_STATUS = {"pending_review": "در انتظار بررسی", "revision_required": "نیازمند اصلاح",
                  "awaiting_new_time": "نیازمند زمان جدید", "approved": "پذیرفته‌شده", "draft": "پیش‌نویس"}
 CONTENT_ITEM = "#{id} — نسخه {rev} — {status}"
-CONTENT_DETAIL = "<b>محتوای #{id}</b>\nنسخه: {rev}\nوضعیت: {status}\nزمان: {when}"
+CONTENT_DETAIL = "{i_info} <b>محتوای #{id}</b>\n\n{i_edit} نسخه: {rev}\n{i_pending} وضعیت: {status}\n{i_schedule} زمان: {when}"
 REVIEW_QUEUE_TITLE = "<b>صف بررسی</b>"
+REVIEW_QUEUE_TITLE_PLAIN = "صف بررسی"
 
 ERRORS.update({
     "unsupported_type": "این نوع پیام قابل بازتولید دقیق نیست و پذیرفته نمی‌شود.",
@@ -236,7 +275,10 @@ BTN_SHOW_CONTENT = "نمایش محتوا"
 BTN_SILENT_CANCEL = "لغو بی‌صدا"
 JOBS_CURRENT_TITLE = "<b>کارهای جاری</b>"
 JOBS_HISTORY_TITLE = "<b>تاریخچه ارسال</b> (فقط خواندنی)"
-JOB_DETAIL = ("<b>محتوای #{id}</b>\nنویسنده: {author}\nنسخه: {rev}\nحالت: {mode}\nوضعیت: {status}\nزمان: {when}")
+JOBS_CURRENT_TITLE_PLAIN = "کارهای جاری"
+JOBS_HISTORY_TITLE_PLAIN = "تاریخچه ارسال (فقط خواندنی)"
+JOB_DETAIL = ("{i_jobs} <b>محتوای #{id}</b>\n\n{i_user} نویسنده: {author}\n{i_edit} نسخه: {rev}\n{i_settings} حالت: {mode}\n"
+              "{i_pending} وضعیت: {status}\n{i_schedule} زمان: {when}")
 JOB_HANDOFF = "\n\n<b>ارسال</b> — وضعیت: {state}{sender}"
 JOB_TARGET = "\n• {label}: {state}{ids}{err}"
 CANCEL_CONFIRM = ("بخش‌های ارسال‌نشده لغو می‌شوند. پیام‌های منتشرشده حذف نمی‌شوند و به نویسنده اطلاعی داده "
