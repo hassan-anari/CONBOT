@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from conbot.db import Base, UTCDateTime, utcnow
@@ -201,6 +201,8 @@ class Content(Base):
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     cancelled_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # admin | author_inactive | author_archived (internal only; never shown to the author)
+    cancel_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -246,11 +248,12 @@ class ReviewMessage(Base):
 
 
 # ---- Handoff to the Sender Service (Phase 06) ----
-H_PENDING = "pending"        # durable intent; not yet accepted by Sender
-H_ACCEPTED = "accepted"      # Sender durably accepted the job (sender_job_id set)
+H_PENDING = "pending"        # durable intent; not yet accepted by Sender (a POST may be in flight/unknown)
+H_ACCEPTED = "accepted"      # Sender durably accepted the (held) job; released once targets are reconciled
 H_CANCELLED = "cancelled"    # cancelled (before or after handoff); unsent portions stopped
-H_EXPIRED = "expired"        # scheduled time passed before Sender accepted; author chooses again
-H_FAILED = "failed"          # permanently rejected by Sender (validation/conflict); admins alerted
+H_RECONCILE = "reconcile"    # Sender reported an idempotency conflict: Main Admin action required
+H_FAILED = "failed"          # permanently rejected by Sender validation (no job exists); admins alerted
+H_EXPIRED = "expired"        # legacy (<= 0005 rows only): the 2-minute handoff expiry was removed
 
 
 class Handoff(Base):
@@ -277,6 +280,13 @@ class Handoff(Base):
     cancel_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     revoked_pending_json: Mapped[str] = mapped_column(Text, default="[]")  # chat ids awaiting subset cancel
     accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Immutable Sender request, frozen before the first POST and replayed byte-for-byte on every retry.
+    request_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_frozen_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    first_post_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)  # a POST may have arrived
+    released_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cancelled_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -308,3 +318,65 @@ class DeliveryRecord(Base):
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AdminAlert(Base):
+    """Durable outbox of actionable Main Admin alerts (deduplicated by key, survives restarts)."""
+
+    __tablename__ = "admin_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dedupe_key: Mapped[str] = mapped_column(String(128), unique=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    content_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    details_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+# ---- Durable album assembly (remediation F-06) ----
+ALB_COLLECTING = "collecting"   # components arriving; draft (re)built after the quiet period
+ALB_SUBMITTED = "submitted"     # the draft revision built from it was submitted: later parts are "late"
+ALB_FAILED = "failed"           # could not be assembled (download failure / unsupported); author told
+
+
+class AlbumCollection(Base):
+    """One Telegram media group (stable identity: chat + media_group_id). SQLite is the source of truth;
+    Redis only holds the per-album lock/lease and debounce marker."""
+
+    __tablename__ = "album_collections"
+    __table_args__ = (UniqueConstraint("chat_id", "media_group_id", name="uq_album_chat_group"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    media_group_id: Mapped[str] = mapped_column(String(64))
+    author_id: Mapped[int] = mapped_column(ForeignKey("content_admins.id"))
+    author_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    target_content_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # edit/revision of content
+    state: Mapped[str] = mapped_column(String(16), default=ALB_COLLECTING)
+    generation: Mapped[int] = mapped_column(Integer, default=0)        # +1 per distinct component
+    built_generation: Mapped[int] = mapped_column(Integer, default=0)  # generation of the current draft
+    content_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # current preview revision
+    last_received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AlbumComponent(Base):
+    __tablename__ = "album_components"
+    __table_args__ = (UniqueConstraint("collection_id", "message_id", name="uq_album_component_message"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    collection_id: Mapped[int] = mapped_column(ForeignKey("album_collections.id", ondelete="CASCADE"), index=True)
+    message_id: Mapped[int] = mapped_column(BigInteger)       # Telegram order
+    item_json: Mapped[str] = mapped_column(Text)              # extracted media item (caption/entities/attrs)
+    download_state: Mapped[str] = mapped_column(String(16), default="pending")  # pending|done|failed
+    download_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    local_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    late: Mapped[bool] = mapped_column(default=False)         # arrived after the draft was submitted
+    late_notified: Mapped[bool] = mapped_column(default=False)
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

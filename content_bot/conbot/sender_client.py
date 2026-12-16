@@ -72,7 +72,12 @@ class SenderClient:
             files = {"file": (file_name or "media.bin", fh, mime_type or "application/octet-stream")}
             return await self._request("POST", "/v1/assets", data=data, files=files)
 
-    async def create_job(self, idempotency_key: str, body: dict) -> dict:
+    async def create_job(self, idempotency_key: str, body: dict | str) -> dict:
+        """``body`` may be the frozen canonical JSON string: it is sent byte-for-byte on every retry."""
+        if isinstance(body, str):
+            return await self._request("POST", "/v1/jobs", content=body.encode("utf-8"),
+                                       headers={"Idempotency-Key": idempotency_key,
+                                                "Content-Type": "application/json"})
         return await self._request("POST", "/v1/jobs", json=body, headers={"Idempotency-Key": idempotency_key})
 
     async def get_job(self, job_id: str) -> dict:
@@ -80,6 +85,15 @@ class SenderClient:
 
     async def list_jobs(self, page: int = 1, per_page: int = 20) -> dict:
         return await self._request("GET", "/v1/jobs", params={"page": page, "per_page": per_page})
+
+    async def find_job_by_key(self, idempotency_key: str) -> dict | None:
+        """Authenticated reconciliation: the job a key created (any body), or None."""
+        body = await self._request("GET", "/v1/jobs", params={"idempotency_key": idempotency_key, "per_page": 1})
+        items = body.get("items") or []
+        return items[0] if items else None
+
+    async def release_job(self, job_id: str, cancel_targets: list[int]) -> dict:
+        return await self._request("POST", f"/v1/jobs/{job_id}/release", json={"cancel_targets": cancel_targets})
 
     async def cancel_job(self, job_id: str, targets: list[int] | None = None) -> dict:
         body = {"targets": targets} if targets else None

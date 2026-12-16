@@ -20,6 +20,7 @@ from conbot.models import (
 )
 from conbot.pagination import PAGE_SIZE, Page, clamp_page
 from conbot.services.audit import audit
+from conbot.services.events import author_revoked
 
 FILTERS = {"a": (ADMIN_ACTIVE,), "i": (ADMIN_INACTIVE,), "r": (ADMIN_ARCHIVED,)}
 
@@ -106,6 +107,9 @@ class AdminService:
             if target == ADMIN_ARCHIVED:
                 row.archived_at = row.updated_at
             audit(s, actor, "content_admin.status", "content_admin", row.id, before=previous, after=target)
+            if target in (ADMIN_INACTIVE, ADMIN_ARCHIVED):
+                # Revocation: stop every unsent publication of this admin (reactivation never restores them).
+                author_revoked(s, row.id, target, actor)
             return self._view(s, row)
 
     def set_mode(self, actor: int, admin_id: int, mode: str) -> AdminView:

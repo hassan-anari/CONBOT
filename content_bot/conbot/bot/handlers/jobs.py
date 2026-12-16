@@ -54,9 +54,15 @@ def detail_text(app, content_id: int) -> str:
             sender = " / " + texts.TARGET_STATES.get(handoff["sender_state"], handoff["sender_state"])
         body += texts.JOB_HANDOFF.format(state=texts.HANDOFF_STATES.get(handoff["state"], handoff["state"]),
                                          sender=sender)
+        if handoff["due_at"] is not None:
+            body += texts.JOB_DUE_LINE.format(due=tehran_datetime(handoff["due_at"]))
         for r in handoff["records"]:
             ids = (" — " + ", ".join(copy_id(i) for i in r["message_ids"])) if r["message_ids"] else ""
             err = f" ({h(r['error'])})" if r["error"] else ""
+            if r["sent_at"] is not None:
+                ids += " — " + tehran_datetime(r["sent_at"])
+                if r["delay_seconds"] and r["delay_seconds"] >= 60:
+                    ids += texts.JOB_DELAY.format(minutes=fa(r["delay_seconds"] // 60))
             body += texts.JOB_TARGET.format(label=h(r["label"]), state=texts.TARGET_STATES.get(r["state"], r["state"]),
                                             ids=ids, err=err)
     return body
