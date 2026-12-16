@@ -6,7 +6,6 @@ committed the request. Album/Redis scenarios run in content_bot/tests (real Redi
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
