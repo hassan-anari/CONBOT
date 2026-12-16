@@ -135,8 +135,8 @@ jobs:
           "$RUNNER_TEMP/venv-bot/Scripts/python" -m pip check
       - name: Imports (Sender, Content Bot, aiogram) and no fcntl on Windows
         run: |
-          "$RUNNER_TEMP/venv-sender/Scripts/python" -c "import sender.runtime, sender.api.app; print('sender ok')"
-          "$RUNNER_TEMP/venv-bot/Scripts/python" -c "import aiogram, conbot.runtime; print('aiogram', aiogram.__version__)"
+          (cd sender_service && "$RUNNER_TEMP/venv-sender/Scripts/python" -c "import sender.runtime, sender.api.app; print('sender ok')")
+          (cd content_bot && "$RUNNER_TEMP/venv-bot/Scripts/python" -c "import aiogram, conbot.runtime; print('aiogram', aiogram.__version__)")
       - name: Sender suite (cross-process locking, process startup with fake transport, media preparation)
         working-directory: sender_service
         run: |
