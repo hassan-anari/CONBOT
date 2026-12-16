@@ -90,4 +90,22 @@ Record: commit `__________` · date `__________` · operator `__________`
 - [ ] Invalid/unauthorized session → Sender reports it and sends nothing (no login prompt).
 - [ ] `SENDER_API_URL` pointing to an HTTPS reverse proxy works without code change (optional).
 
+## Remediation live items (fakes do not prove these)
+- [ ] Session reuse after the remediation build (no login prompt); `/v1/account/status` ready + premium_ready.
+- [ ] Deactivate a Content Admin with a scheduled job and a partially delivered job → no further publication;
+      published messages remain; reactivation does not restore.
+- [ ] Remove an assignment while an immediate job is being handed off → the revoked destination receives nothing.
+- [ ] Stop Sender across a scheduled time, restart → published once, late; job detail shows original time and delay.
+- [ ] Real album timing: send albums of 2, 5 and 10 items, plus a slow upload; preview count matches; resend a
+      late part after submission → explicit "not added" notice.
+- [ ] Custom emoji preview vs publication fidelity incl. ZWJ families, flags, skin tones, keycaps.
+- [ ] Sticker sent from a known set → published sticker keeps its set link (tap opens the set); otherwise record.
+- [ ] Slow mode enabled on a test group → only that destination waits; other destinations publish.
+- [ ] Remove posting rights mid-run → `no_post_rights`, Main Admins alerted.
+- [ ] (If possible) Premium loss right before a custom-emoji publication → `premium_unavailable`, not stripped;
+      Main Admins alerted.
+- [ ] Button colors and custom emoji icons render; UI pack replacement and fallback (tgmacicons).
+- [ ] Message ID mapping for every album member; reconnect after network loss resumes delivery.
+- [ ] Cloud: file > 20 MB → explicit cloud-limit rejection. Local Bot API large files: separate, non-blocking.
+
 Sign-off: all items passed ☐ — production readiness may be claimed only after this.

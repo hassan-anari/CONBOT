@@ -20,3 +20,6 @@ Persist content/revision IDs, original/final text/entities/media, author, pack, 
 
 ## Exclusions
 AI, analytics dashboards/metric collection, public access, web/Mini App, editing/deleting/republishing published messages, multiple sender accounts, remote domain/TLS deployment, trading logic. Tracking infrastructure only.
+
+## Remediation clarifications
+Deactivating or archiving a Content Admin silently cancels all of their unsent publications at every stage (before approval, after approval, before/during handoff, after Sender acceptance, scheduled, partially delivered); reactivation does not restore them. Infrastructure outages never expire approved content: it is delivered late with its original schedule recorded, unless cancelled/revoked; Main Admins see delayed publications and can cancel unsent portions. Late approval (approved after the requested time) still requires the author's new choice. Album parts arriving late extend an unsubmitted draft (new preview required) or are reported to the author after submission. Author-facing behavior depends only on the author-visible lifecycle; silent cancellation is never observable.

@@ -1,5 +1,8 @@
 # CONBOT MVP — Implementation report
 
+> The consolidated remediation of the audited baseline `44e1248` is reported in
+> [`REMEDIATION_REPORT.md`](REMEDIATION_REPORT.md); it supersedes deviations 4, 5, 8, 10 and the album/20 MB limitations below.
+
 Branch `mvp-implementation`, pull request "CONBOT MVP implementation". Specs in `docs/` were the
 source of truth; no roles, features or workflows outside them were added.
 
@@ -55,19 +58,20 @@ the resulting custom emoji IDs; `InlineKeyboardButton.style` and `icon_custom_em
 `getChat`/`getChatMember` rights; album collection timing; actual publication at Tehran time.
 
 ## Known limitations
-- Bot API file downloads are limited to 20 MB; larger media is rejected explicitly.
+- Cloud Bot API file downloads are limited to 20 MB (explicit rejection); an optional Local Bot API server
+  is configurable (`BOT_API_MODE=local`, see DEPLOYMENT.md §6) — superseded by the remediation (F-11).
 - One content item = one message or one album (the Sender API itself accepts up to 10 messages).
 - Rejected explicitly as not reproducible through the Sender API: polls, locations/venues, contacts,
   dice, games, invoices, stories, paid media, giveaways, checklists, `text_mention` entities and
   "caption above media".
 - `delivery_unknown` targets require manual verification in the channel; there is no automatic
   MTProto history reconciliation (by design: no blind resend, no exactly-once claim).
-- Album parts are collected in memory for 1.5 s; if the bot restarts during that window the author
-  resends. FSM dialogs live in Redis (drafts and everything submitted live in SQLite).
+- ~~Album parts are collected in memory for 1.5 s~~ — replaced by durable album assembly (SQLite components,
+  Redis lock/debounce, restart recovery; remediation F-06). FSM dialogs live in Redis.
 - The bot uses synchronous SQLAlchemy with short local SQLite transactions inside the async process.
 - The integration suite runs the Sender as a separate process; the Telegram-facing bot process is
   not started (it needs real Telegram) — its outbox/HTTP client code runs in the test process.
-- Real-Redis test is executed only in CI (no Redis server in the build sandbox).
+- Real-Redis tests now also run locally against a real `redis-server` 8.0.2 (see REMEDIATION_REPORT.md).
 
 ## Deviations and judgment calls
 1. **Command name**: `set-new-botui-emoji-pack` contains hyphens, which BotFather command menus do
@@ -77,20 +81,19 @@ the resulting custom emoji IDs; `InlineKeyboardButton.style` and `icon_custom_em
    "block mixing at every stage").
 3. Duplicate Unicode inside a *registered* pack maps deterministically to the first position; the
    explicit resolution UI applies to the builder (where the author of the pack chooses).
-4. If an approved scheduled item is not accepted by Sender until more than 2 minutes after its due
-   time (e.g. Sender outage), it is not auto-sent: the author must choose immediate/new time, like a
-   late approval.
-5. Revocation semantics are applied to assignment removal and destination deactivation/archive.
-   Deactivating a content admin blocks new work but does not cancel already approved jobs.
+4. ~~2-minute handoff expiry~~ — REMOVED by the remediation (F-04): approved content is delivered late
+   after an outage, keeping its original time; no replacement expiry.
+5. ~~Deactivating a content admin does not cancel approved jobs~~ — REMOVED (F-01): deactivation/archival
+   silently cancels all unsent publications of that admin at every stage.
 6. Archived content admins and destinations are terminal (history kept); removed packs can be
    registered again.
 7. Inactive/archived content admins receive the same neutral closed-access reply as unknown users.
-8. Actions by an author on silently cancelled content end with the normal neutral acknowledgment but
-   are not processed (no disclosure).
+8. Author actions are decided on the author-visible lifecycle only, identically for silently cancelled
+   content (remediation F-05); cancelled content never progresses to publication.
 9. Sender aggregate job state adds `in_progress`, `partial` and `mixed` to the per-target states.
 10. Sender rights are re-checked by the send itself (a lost right yields `no_post_rights`) rather than
-    an extra pre-send inspection per target, to avoid extra rate-limited calls; Premium is re-checked
-    by the account monitor before each delivery.
+    an extra pre-send inspection per target, to avoid extra rate-limited calls; Premium is re-verified
+    right before every custom-emoji publication (remediation F-10).
 11. Client credentials are configured as SHA-256 digests in `SENDER_CLIENTS`; plaintext keys live only
     in the client's `.env`.
 12. SIGBOT is private; `mcpcall get_file_contents` returned only a status line (no body), so SIGBOT was
