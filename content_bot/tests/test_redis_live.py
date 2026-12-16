@@ -170,3 +170,43 @@ async def test_real_redis_lock_lease_expiry_does_not_duplicate_draft(real_redis_
     from conbot.services.albums import RELEASE_LOCK
 
     assert await app.services["redis"].eval(RELEASE_LOCK, 1, f"conbot:album:{coll_id}:lock", "stale-owner") == 0
+
+
+# ---- Final live remediation S01-S04 with the REAL Redis-backed FSM -------------------------------------------
+async def test_redis_fsm_consecutive_submissions_commands_and_stale_callbacks(app, bot_session):
+    from aiogram.fsm.storage.base import DefaultKeyBuilder
+    from aiogram.fsm.storage.redis import RedisStorage
+    from redis.asyncio import Redis
+
+    from conbot.bot.routing import build_dispatcher
+    from conbot.runtime import make_redis
+    from tests.conftest import AUTHOR
+    from tests.helpers import setup_author
+    from tests.test_live_delta import _cb, contents, ctx, press, submit_text
+    from tests.tg import callback_update, message_update
+
+    redis: Redis = make_redis(URL)
+    namespace = f"conbot-test-{secrets.token_hex(4)}"
+    storage = RedisStorage(redis, key_builder=DefaultKeyBuilder(prefix=f"{namespace}:fsm"))
+    dp = build_dispatcher(app, storage)
+    bot, session = bot_session
+    try:
+        setup_author(app, mode="FAST_FORWARD")
+        for i in range(2):
+            await submit_text(dp, bot, session, f"ردیس {i}")
+            assert await ctx(dp, AUTHOR).get_state() is None
+        await press(dp, bot, AUTHOR, "محتوای جدید")
+        await dp.feed_update(bot, message_update(AUTHOR, "پیش‌نویس"))
+        old = _cb(session, "ct:pk")
+        await dp.feed_update(bot, message_update(AUTHOR, "/cancel"))
+        assert await ctx(dp, AUTHOR).get_state() is None and await ctx(dp, AUTHOR).get_data() == {}
+        await dp.feed_update(bot, callback_update(AUTHOR, old))
+        assert await ctx(dp, AUTHOR).get_state() is None  # stale callback did not revive the workflow
+        assert [s for _i, s in contents(app)] == ["approved", "approved", "abandoned"]
+        # only this user's FSM keys exist; nothing else was deleted or flushed
+        keys = [k async for k in redis.scan_iter(match=f"{namespace}:*")]
+        assert all(str(AUTHOR) in k.decode() for k in keys)
+    finally:
+        async for k in redis.scan_iter(match=f"{namespace}:*"):
+            await redis.delete(k)
+        await redis.aclose()

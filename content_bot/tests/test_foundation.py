@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -171,3 +172,40 @@ def test_migrations_fresh_sqlite_upgrade_check_downgrade(env):
     for args in (("upgrade", "head"), ("check",), ("downgrade", "base"), ("upgrade", "head")):
         result = _alembic(full, *args)
         assert result.returncode == 0, (args, result.stderr, result.stdout)
+
+
+def test_migration_0008_upgrade_with_existing_records_preserves_data_and_open_builds(env, tmp_path):
+    """Upgrade from the previously accepted schema (0007) with representative owner data."""
+    import sqlite3
+
+    full = {**os.environ, **env}
+    assert _alembic(full, "upgrade", "0007").returncode == 0
+    db = env["DATABASE_URL"].removeprefix("sqlite:///")
+    con = sqlite3.connect(db)
+    now = "2026-12-01T10:00:00+00:00"
+    con.executescript(f"""
+        INSERT INTO emoji_packs (id, short_name, title, label, kind, origin, status, is_default, emoji_count,
+                                 registered_by, created_at, updated_at)
+            VALUES (1, 'srcA', 'Source A', 'A', 'non_adaptive', 'registered', 'active', 1, 2, 1001, '{now}', '{now}');
+        INSERT INTO pack_emojis (id, pack_id, position, custom_emoji_id, emoji, file_id, sticker_format, "primary")
+            VALUES (11, 1, 0, '501', '😀', 'f501', 'static', 1), (12, 1, 1, '502', '🔥', 'f502', 'static', 1);
+        INSERT INTO pack_builds (id, actor_telegram_id, kind, status, source_pack_ids_json, selected_json,
+                                 resolutions_json, created_set, added_count, attempts, created_at, updated_at)
+            VALUES (5, 1001, 'non_adaptive', 'draft', '[1]', '[12, 11]', '{{"😀": 11}}', 0, 0, 0, '{now}', '{now}'),
+                   (6, 1001, 'non_adaptive', 'created', '[1]', '[11]', '{{}}', 1, 1, 1, '{now}', '{now}');
+    """)
+    con.commit()
+    con.close()
+    result = _alembic(full, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    assert _alembic(full, "check").returncode == 0
+    con = sqlite3.connect(db)
+    entries = dict(con.execute("SELECT custom_emoji_id, id FROM pack_build_entries WHERE build_id = 5").fetchall())
+    selected, resolutions = con.execute("SELECT selected_json, resolutions_json FROM pack_builds WHERE id = 5").fetchone()
+    assert json.loads(selected) == [entries["502"], entries["501"]]  # selection order kept, ids remapped
+    assert json.loads(resolutions) == {"😀": entries["501"]}
+    assert con.execute("SELECT count(*) FROM pack_build_entries WHERE build_id = 6").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM emoji_packs").fetchone()[0] == 1  # library untouched
+    assert con.execute("SELECT count(*) FROM pack_emojis").fetchone()[0] == 2
+    con.close()
+    assert _alembic(full, "downgrade", "0007").returncode == 0

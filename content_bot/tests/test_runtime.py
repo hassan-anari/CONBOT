@@ -24,7 +24,7 @@ async def test_runtime_starts_and_shuts_down_cleanly(env, monkeypatch):
     import conbot.runtime as runtime
 
     redis = fakeredis.FakeAsyncRedis()
-    monkeypatch.setattr(runtime.Redis, "from_url", staticmethod(lambda url: redis))
+    monkeypatch.setattr(runtime.Redis, "from_url", staticmethod(lambda url, **kw: redis))
     session = MockSession()
     real_bot = Bot
 
@@ -70,7 +70,7 @@ async def test_second_instance_refused_while_lease_held(env, monkeypatch):
     redis = fakeredis.FakeAsyncRedis()
     holder = PollerLease(redis, bot_identity(env["TELEGRAM_BOT_TOKEN"]))
     assert await holder.acquire()
-    monkeypatch.setattr(runtime.Redis, "from_url", staticmethod(lambda url: redis))
+    monkeypatch.setattr(runtime.Redis, "from_url", staticmethod(lambda url, **kw: redis))
     assert await runtime.run() == 3
 
 

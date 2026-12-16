@@ -124,6 +124,21 @@ def last_markup(session: MockSession):
 
 
 def callback_datas(markup) -> list[str]:
-    if markup is None:
+    if markup is None or not hasattr(markup, "inline_keyboard"):
         return []
     return [b.callback_data for row in markup.inline_keyboard for b in row if b.callback_data]
+
+
+def reply_labels(markup) -> list[str]:
+    """Labels of a persistent Reply Keyboard (home menus)."""
+    if markup is None or not hasattr(markup, "keyboard"):
+        return []
+    return [b.text for row in markup.keyboard for b in row]
+
+
+def last_reply_keyboard(session: MockSession):
+    for r in reversed(session.requests):
+        markup = getattr(r, "reply_markup", None)
+        if markup is not None and hasattr(markup, "keyboard"):
+            return markup
+    return None

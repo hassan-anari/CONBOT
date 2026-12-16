@@ -70,7 +70,7 @@ async def test_fast_forward_text_flow_with_conversion_and_exact_preview(app, dp,
     assert c.status == "approved"
     rev = _rev(app, c.current_revision_id)
     assert {t["chat_id"] for t in json.loads(rev.target_snapshot_json)} == {CHAT_A, CHAT_B}
-    assert texts_sent(session)[-1] == "محتوای شما ثبت شد."
+    assert texts_sent(session)[-1].endswith("محتوای شما ثبت شد.")  # neutral ack (now with a UI icon)
     # nothing about destinations reached the author
     assert all(str(CHAT_A) not in t and "کانال" not in t for t in texts_sent(session))
     with pytest.raises(StaleAction):
